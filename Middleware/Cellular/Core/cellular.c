@@ -6,6 +6,7 @@
 #include "at_wire.h"
 #include "lifecycle.h"
 #include "../Modem/ML307/ml307_monitor.h"
+#include "../Modem/ML307/ml307_rx.h"
 #include <string.h>
 
 #ifndef CFG_CELLULAR_SYNC_MS
@@ -32,6 +33,7 @@ typedef struct
     AtUrcNode_t registration, cme;
     Ml307Network_t net;
     Ml307Session_t session;
+    Ml307Rx_t rx;
     AtUrcNode_t mqtt;
     bool init_done, started;
     uint32_t started_at;
@@ -79,6 +81,30 @@ static void mqtt_urc(const uint8_t *data, uint16_t length, void *context)
 {
     CellularContext_t *c = context;
     const char *line = (const char *)data;
+    const char drop[] = "+MQTTURC: \"drop\",";
+    bool lost = !strncmp(line, drop, sizeof drop - 1);
+    if (lost || !strncmp(line, ML307_PUBLISH, sizeof ML307_PUBLISH - 1))
+    {
+        if (lost || !c->at.streaming || c->status.state != CELL_ONLINE || !c->session.subscribed)
+        {
+            c->rx.ambiguous = c->rx.ambiguous || c->rx.used != 0;
+            c->rx.used = 0;
+            c->rx.invalid = true;
+        }
+        else if (ml307_rx_end(&c->rx, c->session.connection))
+        {
+            CellularEvent_t event = {.type = CELLULAR_EVT_MESSAGE, .topic = c->rx_topic,
+                                     .payload = c->rx.bytes, .length = c->rx.total};
+            c->cb(&event, c->context);
+        }
+        if (c->rx.invalid)
+        {
+            cellular_port.lock();
+            ++c->stats.at_error_count;
+            cellular_port.unlock();
+        }
+        return;
+    }
     const char prefix[] = "+MQTTURC: \"conn\",";
     if (length >= sizeof prefix && !strncmp(line, prefix, sizeof prefix - 1))
     {
@@ -165,6 +191,10 @@ CellularError_t cellular_init(const MqttConfig_t *cfg, const char *rx_topic,
     {
         return CELLULAR_ERR_INVALID_PARAM;
     }
+    c->at.owner = &c->rx;
+    c->at.begin_body = ml307_rx_begin;
+    c->at.body_byte = ml307_rx_byte;
+    c->rx.topic = c->rx_topic;
     at_freeze(&c->at);
     c->cb = cb;
     c->context = context;
@@ -533,6 +563,7 @@ void cellular_process(void)
         {
             index = (uint8_t)((index + 1U) % 6U);
         }
+        c->rx = (Ml307Rx_t){.topic = c->rx_topic};
         c->session = (Ml307Session_t){.connection = index};
         const ModemControl_t *modem = cellular_port.modem;
         int32_t code = modem->verify_tls_profile ? modem->verify_tls_profile(c->cfg.host) : -1;

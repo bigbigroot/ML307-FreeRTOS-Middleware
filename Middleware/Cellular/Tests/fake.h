@@ -16,6 +16,7 @@ typedef struct
     uint8_t tx[8192], rx[1024];
     unsigned length, head, used, count;
     CellularEvent_t events[64];
+    uint8_t payloads[64][257];
 } Fake_t;
 /** Test-owned virtual hardware. */
 extern Fake_t fake;

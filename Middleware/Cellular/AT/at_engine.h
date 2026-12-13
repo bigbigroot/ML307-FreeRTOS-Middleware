@@ -43,6 +43,11 @@ typedef struct AtEngine
 {
     AtUrcNode_t *nodes;
     bool frozen, dispatching, cr, discard, damaged;
+    /** Optional comma-delimited header detector and streaming body consumer. */
+    bool (*begin_body)(const char *header, void *owner);
+    void (*body_byte)(uint8_t byte, void *owner);
+    void *owner;
+    bool streaming;
     uint16_t used;
     char line[CFG_CELLULAR_AT_LINE_BYTES];
     uint32_t unknown;

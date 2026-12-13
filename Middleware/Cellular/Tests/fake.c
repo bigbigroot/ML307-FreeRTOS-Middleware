@@ -57,7 +57,15 @@ void record(const CellularEvent_t *event, void *context)
         CellularStatus_t status;
         assert(cellular_get_status(&status) == CELLULAR_OK && status.state == CELL_ONLINE);
     }
-    f->events[f->count++] = *event;
+    f->events[f->count] = *event;
+    if (event->type == CELLULAR_EVT_MESSAGE)
+    {
+        assert(!strcmp(event->topic, "/v1/device/dev/rx"));
+        assert(event->length && event->length <= sizeof f->payloads[0]);
+        f->events[f->count].topic = NULL;
+        f->events[f->count].payload = memcpy(f->payloads[f->count], event->payload, event->length);
+    }
+    ++f->count;
 }
 
 /** @return Test-controlled milliseconds. */
