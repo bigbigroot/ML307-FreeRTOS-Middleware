@@ -7,5 +7,7 @@ test:
 	mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(SRC) $(CELL)/Tests/*.c -o build/test
 	./build/test
+	$(CC) $(CPPFLAGS) $(CFLAGS) -I$(CELL)/Tests/FreeRTOS $(CELL)/Port/cellular_port_freertos.c $(CELL)/Tests/FreeRTOS/test_freertos.c -o build/test_freertos
+	./build/test_freertos
 clean:
-	rm -f build/test
+	rm -f build/test build/test_freertos build/port.o
