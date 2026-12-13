@@ -1,0 +1,23 @@
+@startuml
+!pragma layout smetana
+[*] --> Off
+Off --> Boot : Start
+Boot --> Sim : AT 就绪
+Sim --> Register : SIM READY
+Register --> DataReady : 注册成功且数据上下文可用
+DataReady --> Connect : 配置 MQTT
+Connect --> Subscribe : conn 成功
+Subscribe --> Online : 必要订阅全部成功
+Online --> Backoff : MQTT 断开
+Connect --> Backoff : 临时失败
+Subscribe --> Backoff : 订阅失败
+Backoff --> DataReady : 退避到期且网络可用
+Online --> Register : 丢失注册
+Online --> Sim : SIM 异常
+Online --> Boot : 模块意外重启
+Online --> Off : Stop 完成
+note right of Boot
+  所有活动状态均响应 Stop
+  初始化等待超时不停止后台联网
+end note
+@enduml

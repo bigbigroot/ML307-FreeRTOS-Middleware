@@ -1,0 +1,34 @@
+@startuml
+!pragma layout smetana
+top to bottom direction
+skinparam componentStyle rectangle
+package "应用层" {
+  [平台业务协议] as App
+  [计量与充电控制] as Charge
+  [持久化服务接口] as Store
+}
+package "通信中间件" {
+  [Cellular 公共接口] as API
+  [网络与 MQTT 策略] as Policy
+  [ML307 适配器] as Modem
+  [通用 AT 引擎] as AT
+  [增量解析与 URC 分发] as Parser
+  [Port 传输与时基] as Port
+  [Port 电源控制] as Power
+}
+[UART0 与 RX 环形缓冲区] as Uart
+[FreeRTOS] as OS
+[GPIO] as IO
+App --> Charge : 命令与业务结果
+App --> Store : 订单与补报
+App --> API : 请求与事件
+API --> Policy
+Policy --> Modem
+Modem --> AT
+Modem --> Power
+AT --> Parser
+AT --> Port
+Port --> Uart
+Port --> OS
+Power --> IO
+@enduml

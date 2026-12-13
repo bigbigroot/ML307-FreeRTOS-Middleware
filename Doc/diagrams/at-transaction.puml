@@ -1,0 +1,21 @@
+@startuml
+!pragma layout smetana
+[*] --> Idle
+Idle --> Tx : 取得事务
+Tx --> Prompt : 数据模式命令已发送
+Prompt --> Data : 模块允许输入
+Data --> Data : 本段完成且仍有剩余
+Data --> Response : 末段完成
+Tx --> Response : 普通指令发送完成
+Response --> Async : OK 且还需异步结果
+Response --> Done : 同步结果齐全或明确失败
+Async --> Done : 匹配结果或明确拒绝
+Tx --> Abort : 发送超时
+Data --> Abort : 发送超时
+Abort --> Resync : 驱动已释放源缓冲区
+Prompt --> Resync : 提示超时
+Response --> Resync : 超时或失步
+Async --> Resync : 结果超时
+Resync --> Done : 已恢复或转交模块重启
+Done --> Idle : 一次性提交结果
+@enduml

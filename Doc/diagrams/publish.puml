@@ -1,0 +1,34 @@
+@startuml
+autonumber
+participant "平台业务协议" as App
+participant "通信服务" as Cell
+participant "AT 引擎" as AT
+participant "ML307" as M
+participant "MQTT 代理" as B
+App -> Cell : Publish(id, topic, payload)
+Cell -> Cell : 复制并入队
+Cell --> App : ACCEPTED
+Cell -> AT : 调度一个发布事务
+AT -> M : AT+MQTTPUB 数据模式
+M --> AT : 允许输入
+loop 按 TX_DONE 推进
+  AT -> M : HEX 数据段
+end
+M -> B : PUBLISH (QoS 1)
+M --> AT : +MQTTPUB (连接, mid, 长度) / OK
+AT --> Cell : MODEM_ACCEPTED
+opt 等待确认时收到下行
+  M -> AT : publish URC
+  AT -> Cell : 完整二进制消息
+  Cell -> App : MESSAGE
+end
+alt 收到匹配确认
+  B --> M : PUBACK
+  M --> AT : puback URC
+  AT --> Cell : BROKER_ACKED
+  Cell --> App : PUBLISH_DONE(id, OK)
+else 掉线或确认超时
+  AT --> Cell : 交付不确定
+  Cell --> App : PUBLISH_DONE(id, DELIVERY_UNKNOWN)
+end
+@enduml
