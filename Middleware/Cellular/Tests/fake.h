@@ -5,7 +5,7 @@
 /** PC-only UART capture, virtual time and event log. */
 typedef struct
 {
-    bool power, sim, locked;
+    bool power, sim, locked, booting;
     uint32_t now;
     uint8_t tx[8192], rx[1024];
     unsigned length, head, used, count;
@@ -17,4 +17,12 @@ extern Fake_t fake;
 void fake_feed(const char *s);
 /** Capture event metadata into the Fake_t at context. */
 void record(const CellularEvent_t *event, void *context);
+/** Step command and response through worker. */
+void fake_exchange(const char *command, const char *response);
+/** Start request id and drive the modem through data activation. */
+void fake_data_ready(uint32_t id);
+/** Check network access through public API. */
+void test_network(void);
+/** Check SIM, registration and PDP faults. */
+void test_access_faults(void);
 #endif

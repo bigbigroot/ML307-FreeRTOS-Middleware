@@ -27,6 +27,7 @@ typedef struct
 {
     void (*set_power)(bool enable);
     void (*set_sim_power)(bool enable);
+    bool (*power_ready)(void); /**< True once the board permits serial traffic. */
 } ModemControl_t;
 
 /** Static drivers and task synchronization hooks. */

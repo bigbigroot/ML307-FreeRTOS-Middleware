@@ -83,7 +83,12 @@ static void wake(void)
 static const AtTransport_t uart = {transmit, receive};
 /** Inject wrapping clock. */
 static const AtClock_t timer = {now};
+/** @return Whether board-specific supply timing has completed. */
+static bool power_ready(void)
+{
+    return !fake.booting;
+}
 /** Inject board controls. */
-static const ModemControl_t modem = {power, sim};
+static const ModemControl_t modem = {power, sim, power_ready};
 /** Bind the service to the host fixture. */
 const CellularPort_t cellular_port = {&uart, &timer, &modem, lock, unlock, wake};

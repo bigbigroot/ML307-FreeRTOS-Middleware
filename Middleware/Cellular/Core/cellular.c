@@ -1,6 +1,7 @@
 /** @file Single-worker service, with synchronized requests and snapshots. */
 #include "cellular_port.h"
 #include "at_engine.h"
+#include "../Modem/ML307/ml307_network.h"
 #include <string.h>
 
 #ifndef CFG_CELLULAR_SYNC_MS
@@ -19,7 +20,8 @@ typedef struct
     CellularStatus_t status;
     CellularStatistics_t stats;
     AtEngine_t at;
-    AtUrcNode_t registration;
+    AtUrcNode_t registration, cme;
+    Ml307Network_t net;
 } CellularContext_t;
 
 /** One process-wide service initialized before starting tasks. */
@@ -34,8 +36,22 @@ static void registration(const uint8_t *data, uint16_t length, void *context)
         return;
     }
     bool registered = data[8] == '1' || data[8] == '5';
+    c->net.registered = registered;
     cellular_port.lock();
-    c->status.network_status = registered ? CELL_NETWORK_REGISTERED : CELL_NETWORK_UNKNOWN;
+    if (!registered)
+    {
+        c->status.network_status = CELL_NETWORK_UNKNOWN;
+        c->net.reason = data[8] - '0';
+        if (c->net.step == NET_READY)
+        {
+            c->net.step = NET_REGISTRATION;
+            c->status.state = CELL_REGISTER;
+        }
+    }
+    else if (c->status.network_status == CELL_NETWORK_UNKNOWN)
+    {
+        c->status.network_status = CELL_NETWORK_REGISTERED;
+    }
     cellular_port.unlock();
 }
 
@@ -70,7 +86,8 @@ CellularError_t cellular_init(const MqttConfig_t *cfg, const char *rx_topic,
         used += n;
     }
     c->registration = (AtUrcNode_t){"+CEREG:", registration, c, NULL};
-    if (!at_register(&c->at, &c->registration))
+    c->cme = (AtUrcNode_t){"+CME ERROR:", ml307_cme, &c->net, NULL};
+    if (!at_register(&c->at, &c->registration) || !at_register(&c->at, &c->cme))
     {
         return CELLULAR_ERR_INVALID_PARAM;
     }
@@ -141,6 +158,10 @@ CellularError_t cellular_get_statistics(CellularStatistics_t *out)
 static void emit(CellularContext_t *c, CellularEventType_t type, uint32_t id, CellularError_t result)
 {
     CellularEvent_t event = {.type = type, .request_id = id, .result = result};
+    if (type == CELLULAR_EVT_ERROR)
+    {
+        event.raw_error = c->status.raw_error;
+    }
     c->cb(&event, c->context);
 }
 
@@ -210,35 +231,49 @@ void cellular_process(void)
     {
         cellular_port.modem->set_sim_power(true);
         cellular_port.modem->set_power(true);
-        at_begin(&c->at, &sync_command, c, cellular_port.clock->get_time_ms(), NULL, 0);
+        c->net = (Ml307Network_t){.signal = 99};
+
         cellular_port.lock();
+        c->status.signal_quality = 99;
+        c->status.raw_error = 0;
         c->status.last_error = CELLULAR_OK;
         c->status.state = CELL_BOOT;
         cellular_port.unlock();
     }
-    AtResult_t result = pump_at(c);
-    if (result == AT_SUCCESS)
+    uint32_t now = cellular_port.clock->get_time_ms();
+    if (c->net.step == NET_SYNC && !c->at.descriptor)
     {
-        cellular_port.lock();
-        c->status.state = CELL_SIM;
-        cellular_port.unlock();
-    }
-    else if (result == AT_TIMEOUT || result == AT_FAILURE)
-    {
-        CellularError_t error = result == AT_TIMEOUT ? CELLULAR_ERR_AT_TIMEOUT
-                                                     : CELLULAR_ERR_AT_RESPONSE;
-        cellular_port.lock();
-        c->status.state = CELL_BACKOFF;
-        c->status.last_error = error;
-        if (result == AT_TIMEOUT)
+        if (!cellular_port.modem->power_ready() ||
+            (uint32_t)(now - c->net.since) < c->net.delay)
         {
-            ++c->stats.at_timeout_count;
+            return;
         }
-        else
+        at_begin(&c->at, &sync_command, c, now, NULL, 0);
+    }
+    ml307_schedule(&c->net, &c->at, now);
+    AtResult_t result = pump_at(c);
+    if (result == AT_SUCCESS || result == AT_FAILURE)
+    {
+        cellular_port.lock();
+        CellularError_t error = ml307_result(&c->net, result, now, &c->status);
+        if (result == AT_FAILURE)
         {
             ++c->stats.at_error_count;
         }
         cellular_port.unlock();
-        emit(c, CELLULAR_EVT_ERROR, 0, error);
+        if (error != CELLULAR_OK)
+        {
+            emit(c, CELLULAR_EVT_ERROR, 0, error);
+        }
+    }
+    else if (result == AT_TIMEOUT)
+    {
+        cellular_port.lock();
+        c->status.state = CELL_BACKOFF;
+        c->status.last_error = CELLULAR_ERR_AT_TIMEOUT;
+        c->status.raw_error = 0;
+        ++c->stats.at_timeout_count;
+        cellular_port.unlock();
+        emit(c, CELLULAR_EVT_ERROR, 0, CELLULAR_ERR_AT_TIMEOUT);
     }
 }

@@ -31,7 +31,7 @@ int main(void)
         fake.now += 32;
         cellular_process();
         CellularStatus_t status;
-        assert(cellular_get_status(&status) == CELLULAR_OK && status.state == CELL_SIM);
+        assert(cellular_get_status(&status) == CELLULAR_OK && status.state == CELL_BOOT);
         assert(status.network_status == CELL_NETWORK_UNKNOWN);
         assert(cellular_stop(2) == CELLULAR_OK);
         assert(cellular_stop(3) == CELLULAR_ERR_BUSY);
@@ -42,6 +42,8 @@ int main(void)
         assert(fake.events[1].type == CELLULAR_EVT_STOPPED && fake.events[1].request_id == 2);
         fake.count = fake.length = 0;
     }
+    test_network();
+    test_access_faults();
     fake.now = 0xfffffff0U;
     assert(cellular_start(4) == CELLULAR_OK);
     cellular_process();
