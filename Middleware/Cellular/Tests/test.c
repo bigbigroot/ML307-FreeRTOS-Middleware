@@ -6,6 +6,8 @@
 
 /** Check AT behaviour outside the public service. */
 void test_at(void);
+/** Check streamed downstream notifications. */
+void test_rx(void);
 /** Validate V05, V11 and V12. */
 void test_recovery(void);
 
@@ -48,6 +50,7 @@ int main(void)
     }
     test_network();
     test_access_faults();
+    test_rx();
     test_session();
     fake.now = 0xfffffff0U;
     assert(cellular_start(4) == CELLULAR_OK);

@@ -90,8 +90,13 @@ void at_feed(AtEngine_t *at, const uint8_t *data, uint16_t length)
                 at->line[at->used] = 0;
                 dispatch(at);
             }
+            at->streaming = false;
             at->discard = false;
             at->used = 0;
+        }
+        else if (at->streaming && !at->cr && ch != '\r' && ch != '\n' && ch)
+        {
+            at->body_byte(ch, at->owner);
         }
         else if (at->cr || ch == '\n' || !ch || (ch != '\r' && at->used >= sizeof at->line - 1))
         {
@@ -101,6 +106,11 @@ void at_feed(AtEngine_t *at, const uint8_t *data, uint16_t length)
         else if (ch != '\r' && !at->discard)
         {
             at->line[at->used++] = (char)ch;
+            if (ch == ',' && at->begin_body)
+            {
+                at->line[at->used] = 0;
+                at->streaming = at->begin_body(at->line, at->owner);
+            }
         }
         at->cr = ch == '\r';
     }
@@ -190,5 +200,6 @@ void at_reset(AtEngine_t *at)
     at->descriptor = NULL;
     at->used = 0;
     at->await_prompt = at->prompt_space = false;
+    at->streaming = false;
     at->damaged = at->cr = at->discard = at->sent = false;
 }
