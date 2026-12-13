@@ -42,6 +42,9 @@ typedef struct
     void (*set_power)(bool enable);
     void (*set_sim_power)(bool enable);
     bool (*power_ready)(void); /**< True once the board permits serial traffic. */
+    /** Return zero only if TLS profile 0 enforces trusted chain and hostname
+     * checks for borrowed host. Otherwise return the platform error code. */
+    int32_t (*verify_tls_profile)(const char *host);
 } ModemControl_t;
 
 /** Static drivers and task synchronization hooks. */

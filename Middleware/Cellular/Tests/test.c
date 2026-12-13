@@ -14,6 +14,8 @@ int main(void)
 {
     test_at();
     MqttConfig_t cfg = {"broker", "dev", "user", "secret", 8883, 120, true, true};
+    assert(cellular_init(&cfg, "/v1/device/other/rx", "/v1/device/dev/tx", record, &fake) ==
+           CELLULAR_ERR_INVALID_PARAM);
     assert(cellular_init(&cfg, "/v1/device/dev/rx", "/v1/device/dev/tx", record, &fake) == CELLULAR_OK);
     for (unsigned i = 0; i < 2; ++i)
     {
@@ -46,6 +48,7 @@ int main(void)
     }
     test_network();
     test_access_faults();
+    test_session();
     fake.now = 0xfffffff0U;
     assert(cellular_start(4) == CELLULAR_OK);
     cellular_process();

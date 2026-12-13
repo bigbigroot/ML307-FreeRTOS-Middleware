@@ -1,0 +1,153 @@
+/** @file ML307 MQTT configuration, connection and grant matching. */
+#include "ml307_session.h"
+#include "ml307_network.h"
+#include <stdio.h>
+#include <string.h>
+
+/** Command indices for one clean session. */
+enum
+{
+    VERSION, CID, SSL, KEEPALIVE, CLEAN, RETRANS, RECONN, ENCODING, CACHED, CONNECT, SUBSCRIBE
+};
+
+/** Parse a decimal field from line, consuming delimiter. @return Value or -1. */
+int ml307_field(const char **line, char delimiter)
+{
+    const char *p = *line;
+    unsigned value = 0;
+    while (*p >= '0' && *p <= '9')
+    {
+        value = value * 10U + (unsigned)(*p++ - '0');
+        if (value > UINT16_MAX)
+        {
+            return -1;
+        }
+    }
+    if (p == *line || *p != delimiter)
+    {
+        return -1;
+    }
+    *line = p + (delimiter != 0);
+    return (int)value;
+}
+
+/** Accept one modem-assigned mid from line for session context. @return Match. */
+static bool subscription_id(const char *line, void *context)
+{
+    Ml307Session_t *s = context;
+    if (s->have_mid || strncmp(line, "+MQTTSUB: ", 10))
+    {
+        return false;
+    }
+    line += 10;
+    if (ml307_field(&line, ',') != s->connection)
+    {
+        return false;
+    }
+    int mid = ml307_field(&line, 0);
+    if (mid < 0)
+    {
+        return false;
+    }
+    s->mid = (uint16_t)mid;
+    s->have_mid = true;
+    return true;
+}
+
+/** Match a complete conn or suback line for active session context. @return Match. */
+static bool acknowledgement(const char *line, void *context)
+{
+    Ml307Session_t *s = context;
+    const char *prefix = s->step == CONNECT ? "+MQTTURC: \"conn\"," : "+MQTTURC: \"suback\",";
+    size_t n = strlen(prefix);
+    if (strncmp(line, prefix, n))
+    {
+        return false;
+    }
+    line += n;
+    if (ml307_field(&line, ',') != s->connection ||
+        (s->step == SUBSCRIBE && (!s->have_mid || ml307_field(&line, ',') != s->mid)))
+    {
+        return false;
+    }
+    int code = ml307_field(&line, 0);
+    if (code < 0 || code > 255)
+    {
+        return false;
+    }
+    s->reason = code;
+    return true;
+}
+
+/** R4 §3 configuration. Every setting must succeed before the authenticated command. */
+static const AtDescriptor_t commands[] =
+{
+    [VERSION] = {"AT+MQTTCFG=\"version\",%s,4", 2000, 0, NULL, NULL},
+    [CID] = {"AT+MQTTCFG=\"cid\",%s," CFG_CELLULAR_CID, 2000, 0, NULL, NULL},
+    [SSL] = {"AT+MQTTCFG=\"ssl\",%s,1,0", 2000, 0, NULL, NULL},
+    [KEEPALIVE] = {"AT+MQTTCFG=\"keepalive\",%s,%s", 2000, 0, NULL, NULL},
+    [CLEAN] = {"AT+MQTTCFG=\"clean\",%s,1", 2000, 0, NULL, NULL},
+    [RETRANS] = {"AT+MQTTCFG=\"retrans\",%s,20,0", 2000, 0, NULL, NULL},
+    [RECONN] = {"AT+MQTTCFG=\"reconn\",%s,0,20,0", 2000, 0, NULL, NULL},
+    [ENCODING] = {"AT+MQTTCFG=\"encoding\",%s,1,1", 2000, 0, NULL, NULL},
+    [CACHED] = {"AT+MQTTCFG=\"cached\",%s,0", 2000, 0, NULL, NULL},
+    [CONNECT] = {"AT+MQTTCONN=%s,\"%s\",%s,\"%s\",\"%s\",\"%s\"", 5000, 30000, NULL, acknowledgement},
+    [SUBSCRIBE] = {"AT+MQTTSUB=%s,\"%s\",1", 5000, 10000, subscription_id, acknowledgement}
+};
+
+/** Build s's next command on at using cfg, topic and now. @return True on admission. */
+bool ml307_session_schedule(Ml307Session_t *s, AtEngine_t *at, const MqttConfig_t *cfg,
+                            const char *topic, uint32_t now)
+{
+    char index[] = {(char)('0' + s->connection), 0};
+    char value[6];
+    const char *args[] = {index, cfg->host, value, cfg->client_id, cfg->username, cfg->password};
+    unsigned count = 1;
+    s->reason = 0;
+    if (s->step == CONNECT)
+    {
+        snprintf(value, sizeof value, "%u", (unsigned)cfg->port);
+        count = 6;
+    }
+    else if (s->step == KEEPALIVE)
+    {
+        snprintf(value, sizeof value, "%u", (unsigned)cfg->keep_alive_s);
+        args[1] = value;
+        count = 2;
+    }
+    else if (s->step == SUBSCRIBE)
+    {
+        args[1] = topic;
+        count = 2;
+    }
+    return at_begin(at, &commands[s->step], s, now, args, count);
+}
+
+/** Apply result to s and status at now. @return Diagnostic or OK. */
+CellularError_t ml307_session_result(Ml307Session_t *s, AtResult_t result,
+                                     CellularStatus_t *status, uint32_t now)
+{
+    if (result != AT_SUCCESS || (s->step == CONNECT && s->reason != 0) ||
+        (s->step == SUBSCRIBE && s->reason != 1))
+    {
+        status->state = CELL_BACKOFF;
+        status->raw_error = s->reason;
+        status->last_error = s->step == SSL ? CELLULAR_ERR_TLS :
+                             s->step == SUBSCRIBE ? CELLULAR_ERR_MQTT_SUBSCRIBE :
+                             s->step == CONNECT && s->reason == 3 ? CELLULAR_ERR_MQTT_AUTH :
+                             CELLULAR_ERR_MQTT_CONNECT;
+        return status->last_error;
+    }
+    if (s->step == SUBSCRIBE)
+    {
+        s->subscribed = true;
+        status->state = CELL_ONLINE;
+        status->last_online_tick = now;
+    }
+    else if (++s->step == SUBSCRIBE)
+    {
+        s->connected = true;
+        status->state = CELL_SUBSCRIBE;
+    }
+    return CELLULAR_OK;
+}

@@ -25,7 +25,8 @@ typedef enum
     CELLULAR_ERR_MQTT_PUBLISH,
     CELLULAR_ERR_DELIVERY_UNKNOWN,
     CELLULAR_ERR_CANCELLED,
-    CELLULAR_ERR_NOT_FOUND
+    CELLULAR_ERR_NOT_FOUND,
+    CELLULAR_ERR_TLS
 } CellularError_t;
 
 /** Service contract for CellularState_t. */

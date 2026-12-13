@@ -2,6 +2,7 @@
 #include "cellular_port.h"
 #include "at_engine.h"
 #include "../Modem/ML307/ml307_network.h"
+#include "../Modem/ML307/ml307_session.h"
 #include "at_wire.h"
 #include <string.h>
 
@@ -24,6 +25,9 @@ typedef struct
     AtEngine_t at;
     AtUrcNode_t registration, cme;
     Ml307Network_t net;
+    Ml307Session_t session;
+    AtUrcNode_t mqtt;
+    bool init_done;
 } CellularContext_t;
 
 /** One process-wide service initialized before starting tasks. */
@@ -57,6 +61,49 @@ static void registration(const uint8_t *data, uint16_t length, void *context)
     cellular_port.unlock();
 }
 
+/** Observe a borrowed MQTT URC of length bytes for service context.
+ * Request acknowledgements are matched by the active descriptor first. */
+static void mqtt_urc(const uint8_t *data, uint16_t length, void *context)
+{
+    CellularContext_t *c = context;
+    const char *line = (const char *)data;
+    const char prefix[] = "+MQTTURC: \"conn\",";
+    if (length >= sizeof prefix && !strncmp(line, prefix, sizeof prefix - 1))
+    {
+        line += sizeof prefix - 1;
+        if (ml307_field(&line, ',') == c->session.connection &&
+            (c->session.connected || (c->status.state == CELL_CONNECT &&
+                                      c->at.async_seen && !c->session.reason)))
+        {
+            int code = ml307_field(&line, 0);
+            if (code > 0 && code <= 255)
+            {
+                c->session.connected = c->session.subscribed = false;
+                c->session.reason = code;
+                cellular_port.lock();
+                c->status.state = CELL_BACKOFF;
+                c->status.last_error = CELLULAR_ERR_MQTT_CONNECT;
+                c->status.raw_error = code;
+                cellular_port.unlock();
+            }
+        }
+    }
+    else if (strncmp(line, "+MQTTURC: \"suback\",", sizeof "+MQTTURC: \"suback\"," - 1))
+    {
+        ++c->at.unknown;
+    }
+}
+
+/** Check device-specific topic for client and direction suffix. @return Exact match. */
+static bool device_topic(const char *topic, const char *client, const char *suffix)
+{
+    const char prefix[] = "/v1/device/";
+    size_t length = strlen(client);
+    return !strncmp(topic, prefix, sizeof prefix - 1) &&
+           !strncmp(topic + sizeof prefix - 1, client, length) &&
+           !strcmp(topic + sizeof prefix - 1 + length, suffix);
+}
+
 /** Copy configuration per cellular.h. @return Synchronous acceptance result. */
 CellularError_t cellular_init(const MqttConfig_t *cfg, const char *rx_topic,
                               const char *tx_topic, CellularEventCallback_t cb, void *context)
@@ -66,7 +113,7 @@ CellularError_t cellular_init(const MqttConfig_t *cfg, const char *rx_topic,
     {
         return CELLULAR_ERR_BUSY;
     }
-    if (!cfg || !cfg->port || !cb || !cfg->tls_enabled)
+    if (!cfg || !cfg->port || !cb || !cfg->tls_enabled || !cfg->clean_session || !cfg->keep_alive_s)
     {
         return CELLULAR_ERR_INVALID_PARAM;
     }
@@ -79,7 +126,7 @@ CellularError_t cellular_init(const MqttConfig_t *cfg, const char *rx_topic,
     for (unsigned i = 0; i < sizeof fields / sizeof fields[0]; ++i)
     {
         const char *s = *fields[i];
-        if (!s || !*s || strpbrk(s, "\"\r\n") || strlen(s) >= sizeof c->strings - used)
+        if (!s || !*s || strpbrk(s, "\"\r\n\\") || strlen(s) >= sizeof c->strings - used)
         {
             return CELLULAR_ERR_INVALID_PARAM;
         }
@@ -87,9 +134,22 @@ CellularError_t cellular_init(const MqttConfig_t *cfg, const char *rx_topic,
         *fields[i] = memcpy(c->strings + used, s, n);
         used += n;
     }
+    if (strpbrk(c->cfg.client_id, "/+#") ||
+        !device_topic(c->rx_topic, c->cfg.client_id, "/rx") ||
+        !device_topic(c->tx_topic, c->cfg.client_id, "/tx") ||
+        strlen(c->cfg.host) > 128 || strlen(c->cfg.username) > 128 ||
+        strlen(c->cfg.client_id) > 128 || strlen(c->cfg.password) > 256 ||
+        strlen(c->cfg.host) + strlen(c->cfg.username) + strlen(c->cfg.client_id) +
+            strlen(c->cfg.password) + sizeof "AT+MQTTCONN=0,\"\",65535,\"\",\"\",\"\"\r" >
+            sizeof c->at.command)
+    {
+        return CELLULAR_ERR_INVALID_PARAM;
+    }
     c->registration = (AtUrcNode_t){"+CEREG:", registration, c, NULL};
     c->cme = (AtUrcNode_t){"+CME ERROR:", ml307_cme, &c->net, NULL};
-    if (!at_register(&c->at, &c->registration) || !at_register(&c->at, &c->cme))
+    c->mqtt = (AtUrcNode_t){"+MQTTURC:", mqtt_urc, c, NULL};
+    if (!at_register(&c->at, &c->mqtt) ||
+        !at_register(&c->at, &c->registration) || !at_register(&c->at, &c->cme))
     {
         return CELLULAR_ERR_INVALID_PARAM;
     }
@@ -382,7 +442,12 @@ void cellular_process(void)
         c->wire.probing = c->wire.recovering = c->wire.reset_due = c->wire.reset_used = false;
         cellular_port.modem->set_power(false);
         cellular_port.modem->set_sim_power(false);
-        emit(c, CELLULAR_EVT_INIT_DONE, start, CELLULAR_ERR_CANCELLED);
+        if (!c->init_done)
+        {
+            emit(c, CELLULAR_EVT_INIT_DONE, start, CELLULAR_ERR_CANCELLED);
+        }
+        c->init_done = false;
+        c->session = (Ml307Session_t){0};
         cellular_port.lock();
         c->start_id = c->stop_id = 0;
         c->status.state = CELL_OFF;
@@ -424,7 +489,42 @@ void cellular_process(void)
         }
         at_begin(&c->at, &sync_command, c, now, NULL, 0);
     }
+    if (c->status.state == CELL_DATA_READY)
+    {
+        uint8_t index = c->session.connection;
+        if (c->session.step || c->session.connected)
+        {
+            index = (uint8_t)((index + 1U) % 6U);
+        }
+        c->session = (Ml307Session_t){.connection = index};
+        const ModemControl_t *modem = cellular_port.modem;
+        int32_t code = modem->verify_tls_profile ? modem->verify_tls_profile(c->cfg.host) : -1;
+        cellular_port.lock();
+        c->status.state = code ? CELL_BACKOFF : CELL_CONNECT;
+        c->status.raw_error = code;
+        if (code)
+        {
+            c->status.last_error = CELLULAR_ERR_TLS;
+        }
+        cellular_port.unlock();
+        if (code)
+        {
+            emit(c, CELLULAR_EVT_ERROR, 0, CELLULAR_ERR_TLS);
+            return;
+        }
+    }
     ml307_schedule(&c->net, &c->at, now);
+    if (!c->at.descriptor && (c->status.state == CELL_CONNECT || c->status.state == CELL_SUBSCRIBE) &&
+        !ml307_session_schedule(&c->session, &c->at, &c->cfg, c->rx_topic, now))
+    {
+        cellular_port.lock();
+        c->status.state = CELL_BACKOFF;
+        c->status.last_error = CELLULAR_ERR_INVALID_PARAM;
+        cellular_port.unlock();
+        emit(c, CELLULAR_EVT_ERROR, 0, CELLULAR_ERR_INVALID_PARAM);
+        return;
+    }
+    bool session_command = c->at.context == &c->session;
     AtResult_t result = pump_at(c);
     if (result == AT_SUCCESS || result == AT_FAILURE)
     {
@@ -433,7 +533,15 @@ void cellular_process(void)
             c->wire.reset_used = false;
         }
         cellular_port.lock();
-        CellularError_t error = ml307_result(&c->net, result, now, &c->status);
+        CellularError_t error = CELLULAR_OK;
+        if (!session_command)
+        {
+            error = ml307_result(&c->net, result, now, &c->status);
+        }
+        else if (c->status.state == CELL_CONNECT || c->status.state == CELL_SUBSCRIBE)
+        {
+            error = ml307_session_result(&c->session, result, &c->status, now);
+        }
         if (result == AT_FAILURE)
         {
             ++c->stats.at_error_count;
@@ -442,6 +550,15 @@ void cellular_process(void)
         if (error != CELLULAR_OK)
         {
             emit(c, CELLULAR_EVT_ERROR, 0, error);
+        }
+        else if (session_command && c->status.state == CELL_ONLINE)
+        {
+            if (!c->init_done)
+            {
+                c->init_done = true;
+                emit(c, CELLULAR_EVT_INIT_DONE, start, CELLULAR_OK);
+            }
+            emit(c, CELLULAR_EVT_ONLINE, 0, CELLULAR_OK);
         }
     }
     else if (result == AT_TIMEOUT || result == AT_FAULT)

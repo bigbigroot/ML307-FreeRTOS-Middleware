@@ -176,7 +176,8 @@ typedef enum {
     CELLULAR_ERR_MQTT_PUBLISH,
     CELLULAR_ERR_DELIVERY_UNKNOWN,
     CELLULAR_ERR_CANCELLED,
-    CELLULAR_ERR_NOT_FOUND
+    CELLULAR_ERR_NOT_FOUND,
+    CELLULAR_ERR_TLS
 } CellularError_t;
 
 typedef enum {
@@ -313,6 +314,8 @@ typedef struct {
     void (*set_power)(bool enable);
     void (*set_sim_power)(bool enable);
     bool (*power_ready)(void);
+    int32_t (*verify_tls_profile)(const char *host);
+    bool (*power_ready)(void);
 } ModemControl_t;
 
 typedef struct AtEngine AtEngine_t;
@@ -331,7 +334,9 @@ void AtEngine_Process(AtEngine_t *engine, uint32_t now_ms);
 void MqttManager_Process(MqttManager_t *mqtt, uint32_t now_ms);
 ```
 
-- **PORT-01**　传输、时基与硬件控制各用一张 static const 函数指针表，初始化时注入。通用 AT 层只依赖前两者。MCU、DMA 和 FreeRTOS 头文件仅在适配实现使用。现有驱动若按部分长度受理，Port 必须内部跟踪已发送偏移，严禁将部分受理映射为可整段重试的 BUSY。
+- **TLS 配置**　平台在上电后为模组 TLS 上下文 0 配置可信链和主机名校验。每次建连前，通信任务调用非阻塞的 `verify_tls_profile(host)`。仅在该配置已核实时返回 0。缺少钩子或返回非零时报告 CELLULAR_ERR_TLS，禁止发送认证指令。SSL 开关仅选择配置，服务端证书由模组在握手时校验。conn=3 表示连接被拒，归为 MQTT_AUTH 并保留原值，不能据此区分具体认证原因。连接索引在同一供电周期内轮换，模组断电时 Port 须清除残留输入。相同索引及 mid 重用时，线上完全相同的旧报文无法靠本地代次区分，实机需验证会话清理和延迟上界。
+
+**PORT-01**　传输、时基与硬件控制各用一张 static const 函数指针表，初始化时注入。通用 AT 层只依赖前两者。MCU、DMA 和 FreeRTOS 头文件仅在适配实现使用。现有驱动若按部分长度受理，Port 必须内部跟踪已发送偏移，严禁将部分受理映射为可整段重试的 BUSY。
 
 - **PORT-02**　write 返回 OK 表示整段受理，BUSY 表示零字节受理，ERROR 表示请求失败。TX_DONE 说明本段发送完成且驱动不再访问源数据。驱动仅报告 DMA 搬运结束时，另核实 UART 线路空闲后再断电或切换波特率。
 
@@ -401,7 +406,7 @@ void MqttManager_Process(MqttManager_t *mqtt, uint32_t now_ms);
 | V03 单元 | 输入 257 B、258 B、非法 HEX、奇数位、超长行、错主题、交错分片 | 合法最大帧一次交付，异常输入零业务交付，无越界，后续合法帧恢复 |
 | V04 单元 | 起始 0xFFFFFFF0，超时 32 ms，推进到 0x0F 和 0x10 | 前者未到期，后者恰好到期，仅触发一次 |
 | V05 组件 | CSQ 信息行前插入 publish，OK 与异步结果交错，旧事务 OK 迟到 | 下行可及时交付，当前事务仅凭正确结果完成，旧 OK 不误配 |
-| V06 组件 | conn 成功后 suback=128，随后重连并成功订阅 | 首次不在线，重新订阅成功后通知 ONLINE，旧会话 mid 不结束新发布 |
+| V06 组件 | 注入错误连接索引和 mid，conn 成功后分别注入 suback=128 和降级 0，随后重连并成功订阅 | 首次不在线，重新订阅成功后通知 ONLINE，旧会话 mid 不结束新发布 |
 | V07 组件 | 30 s 无网、锁定标志有效，后续恢复在线并稳定 60 s | 每次启动仅一次 INIT_DONE，保留锁定，后台重连，在线后失败计数清零 |
 | V08 组件 | 3 个普通发布占槽后提交普通及高优先级请求，再提交第 5 个请求 | 普通请求不能占保留槽，高优先级可占，满池明确拒绝。未受理项无回调 |
 | V09 组件 | 并发取消、出队、断线及 Stop，模拟用户返回后改写原载荷 | 发送副本不变，每个已受理 ID 仅一次终态，空闲后全部槽位可复用 |
@@ -409,7 +414,7 @@ void MqttManager_Process(MqttManager_t *mqtt, uint32_t now_ms);
 | V11 故障 | 在 TX 中途超时，abort 返回 BUSY 或 ERROR，再注入旧 TX_DONE | 确认停止前不覆盖发送区，旧事件不推进新事务。重建失败隔离缓冲，仅匹配的完成证据可解除隔离 |
 | V12 故障 | 环形缓冲区溢出和 UART 错误，随后恢复链路 | 统计增加，无残帧触发控制。排空存量后以 AT+CSQ 的信息行和 OK 恢复，探测失败触发一次模组重启 |
 | V13 故障 | QoS 1 发布后模块掉电、PUBACK 丢失、旧确认迟到 | 结果未知不被误报为成功或自动重发。QoS 0 不伪造代理确认 |
-| V14 集成 | 错误凭据、不可验证证书、断网、拔除测试 SIM 或模拟 SIM 错误、注册拒绝、错误 APN/CID、未激活和无效地址 | 保留 SIM 和注册原因，数据可用前禁止建连，区分失败层级，限频恢复，无明文回退、无凭据日志，正常离线不触发看门狗 |
+| V14 集成 | 错误凭据、TLS 配置检查失败、不可验证证书、断网、拔除测试 SIM 或模拟 SIM 错误、注册拒绝、错误 APN/CID、未激活和无效地址 | 保留 SIM 和注册原因，数据可用前禁止建连，区分失败层级，限频恢复，无明文回退、无凭据日志，正常离线不触发看门狗 |
 | V15 系统 | 十端口同时结束并补报，插入停止与锁定命令，随后同端口新订单生效 | 优先向控制任务投递，待发旧记录取消，已进入发送的记录可追踪。实测控制延迟与面板抖动 |
 | V16 系统 | 资源满载下读取链接映射、队列峰值和栈高水位 | 通信静态预算 ≤8192 B，无越界、栈溢出和正常负载下的 RX 丢失。记录最小剩余栈并评审裕量 |
 | V17 长稳 | 72 h 周期上报、下行、反复断网重连，末尾清空工作队列 | 无异常复位、死锁或槽位泄漏，URC 节点数不增长，受理数等于终态数。注入错误与统计可对应 |

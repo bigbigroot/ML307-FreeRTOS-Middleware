@@ -7,6 +7,7 @@ typedef struct
 {
     bool power, sim, locked, booting;
     uint32_t now, batch, done, aborts, rebuilds, errors;
+    int32_t tls_error;
     bool hold;
     const uint8_t *source;
     AtTransportStatus_t abort_result, rebuild_result;
@@ -28,4 +29,8 @@ void fake_data_ready(uint32_t id);
 void test_network(void);
 /** Check SIM, registration and PDP faults. */
 void test_access_faults(void);
+/** Check MQTT authentication and subscription grants. */
+void test_session(void);
+/** Start request id and reach online with connection zero. */
+void fake_online(uint32_t id);
 #endif

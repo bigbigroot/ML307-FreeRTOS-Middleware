@@ -46,6 +46,11 @@ void record(const CellularEvent_t *event, void *context)
 {
     Fake_t *f = context;
     assert(!f->locked && f->count < sizeof f->events / sizeof f->events[0]);
+    if (event->type == CELLULAR_EVT_ONLINE)
+    {
+        CellularStatus_t status;
+        assert(cellular_get_status(&status) == CELLULAR_OK && status.state == CELL_ONLINE);
+    }
     f->events[f->count++] = *event;
 }
 
@@ -120,7 +125,13 @@ static bool power_ready(void)
 {
     return !fake.booting;
 }
+/** Check expected broker host. @return Simulated profile provisioning result. */
+static int32_t verify_tls(const char *host)
+{
+    assert(!strcmp(host, "broker"));
+    return fake.tls_error;
+}
 /** Inject board controls. */
-static const ModemControl_t modem = {power, sim, power_ready};
+static const ModemControl_t modem = {power, sim, power_ready, verify_tls};
 /** Bind the service to the host fixture. */
 const CellularPort_t cellular_port = {&uart, &timer, &modem, lock, unlock, wake};
