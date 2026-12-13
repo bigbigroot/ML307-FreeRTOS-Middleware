@@ -6,7 +6,10 @@
 typedef struct
 {
     bool power, sim, locked, booting;
-    uint32_t now;
+    uint32_t now, batch, done, aborts, rebuilds, errors;
+    bool hold;
+    const uint8_t *source;
+    AtTransportStatus_t abort_result, rebuild_result;
     uint8_t tx[8192], rx[1024];
     unsigned length, head, used, count;
     CellularEvent_t events[64];

@@ -298,9 +298,10 @@ typedef enum {
 
 typedef struct {
     AtTransportStatus_t (*write)(const uint8_t *data, uint16_t length, uint32_t batch);
-    AtTransportStatus_t (*abort_tx)(void);
     uint16_t (*read)(uint8_t *dst, uint16_t capacity);
-    uint16_t (*available)(void);
+    bool (*tx_done)(uint32_t batch);
+    AtTransportStatus_t (*abort_tx)(uint32_t batch);
+    AtTransportStatus_t (*rebuild)(void);
     uint32_t (*take_errors)(void);
 } AtTransport_t;
 
@@ -334,9 +335,9 @@ void MqttManager_Process(MqttManager_t *mqtt, uint32_t now_ms);
 
 - **PORT-02**　write 返回 OK 表示整段受理，BUSY 表示零字节受理，ERROR 表示请求失败。TX_DONE 说明本段发送完成且驱动不再访问源数据。驱动仅报告 DMA 搬运结束时，另核实 UART 线路空闲后再断电或切换波特率。
 
-- **PORT-03**　TX 超时先冻结缓冲区并请求 abort_tx。仅当返回 OK 明确保证停止访问，或已收到对应批次的停止完成证据，才释放。BUSY 继续等待至中止期限，ERROR 或超期则重新初始化 UART。仍不能证明已停用时隔离缓冲区并报告故障，禁止无限循环复位。重新发送前清旧中断和旧通知，使用发送代次核对迟到事件。
+- **PORT-03**　TX 超时先冻结缓冲区并请求 abort_tx。仅当返回 OK 明确保证停止访问，或已收到对应批次的停止完成证据，才释放。BUSY 继续等待至中止期限，ERROR 或超期则重新初始化 UART。仍不能证明已停用时隔离缓冲区并报告故障，禁止无限循环复位。重新发送前清旧中断和旧通知，使用发送代次核对迟到事件。tx_done 仅消费指定代次的完成证据。中止等待 CFG_CELLULAR_ABORT_MS 初值 100 ms，rebuild 仅在返回 OK 时证明可释放。
 
-- **PORT-04**　RX 单生产者、单消费者，先提交字节再发布写索引。available 只作提示，read 实际返回值为准。take_errors 原子取走错误锁存，累计溢出计数独立保存。确认现有实现是否保留一个空槽。
+- **PORT-04**　RX 单生产者、单消费者，先提交字节再发布写索引。以 read 实际返回值为准。take_errors 原子取走错误锁存，累计溢出计数独立保存。确认现有实现是否保留一个空槽。
 
 - **PORT-05**　毫秒时基使用无符号差值 `(uint32_t)(now - start) >= timeout`。限制检查间隔与时限，确保不会跨过整个回绕周期才检查。tick 非 1 ms 时由 Port 做带宽足够的换算与回绕处理，等待时间向上取整。单元测试替换时钟，禁止靠真实睡眠验证超时。
 
@@ -405,8 +406,8 @@ void MqttManager_Process(MqttManager_t *mqtt, uint32_t now_ms);
 | V08 组件 | 3 个普通发布占槽后提交普通及高优先级请求，再提交第 5 个请求 | 普通请求不能占保留槽，高优先级可占，满池明确拒绝。未受理项无回调 |
 | V09 组件 | 并发取消、出队、断线及 Stop，模拟用户返回后改写原载荷 | 发送副本不变，每个已受理 ID 仅一次终态，空闲后全部槽位可复用 |
 | V10 集成 | 发 86 B、257 B 二进制帧，抓取 AT、HEX 和代理端载荷 | 分别对应 172、514 个 HEX 字符，代理端逐字节一致。最大帧分五段，无额外 NUL |
-| V11 故障 | 在 TX 中途超时，abort 返回 BUSY 或 ERROR，再注入旧 TX_DONE | 确认停止前不覆盖发送区，旧事件不推进新事务，无死循环 |
-| V12 故障 | 环形缓冲区溢出和 UART 错误，随后恢复链路 | 统计增加，无残帧触发控制，失步恢复后正常处理下一帧 |
+| V11 故障 | 在 TX 中途超时，abort 返回 BUSY 或 ERROR，再注入旧 TX_DONE | 确认停止前不覆盖发送区，旧事件不推进新事务。重建失败隔离缓冲，仅匹配的完成证据可解除隔离 |
+| V12 故障 | 环形缓冲区溢出和 UART 错误，随后恢复链路 | 统计增加，无残帧触发控制。排空存量后以 AT+CSQ 的信息行和 OK 恢复，探测失败触发一次模组重启 |
 | V13 故障 | QoS 1 发布后模块掉电、PUBACK 丢失、旧确认迟到 | 结果未知不被误报为成功或自动重发。QoS 0 不伪造代理确认 |
 | V14 集成 | 错误凭据、不可验证证书、断网、拔除测试 SIM 或模拟 SIM 错误、注册拒绝、错误 APN/CID、未激活和无效地址 | 保留 SIM 和注册原因，数据可用前禁止建连，区分失败层级，限频恢复，无明文回退、无凭据日志，正常离线不触发看门狗 |
 | V15 系统 | 十端口同时结束并补报，插入停止与锁定命令，随后同端口新订单生效 | 优先向控制任务投递，待发旧记录取消，已进入发送的记录可追踪。实测控制延迟与面板抖动 |

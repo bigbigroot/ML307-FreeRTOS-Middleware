@@ -9,11 +9,25 @@ typedef enum
     AT_TRANSPORT_OK, AT_TRANSPORT_BUSY, AT_TRANSPORT_ERROR
 } AtTransportStatus_t;
 
+/** Sticky RX fault bits, atomically cleared by the communication task. */
+enum
+{
+    AT_UART_OVERFLOW = 1U, AT_UART_ERROR = 2U
+};
+
 /** Nonblocking UART, read returns bytes copied, write tags each segment by batch. */
 typedef struct
 {
     AtTransportStatus_t (*write)(const uint8_t *data, uint16_t length, uint32_t batch);
     uint16_t (*read)(uint8_t *dst, uint16_t capacity);
+    /** Consume the completion of batch only. True proves the source is released. */
+    bool (*tx_done)(uint32_t batch);
+    /** Request cancellation once. BUSY requires polling tx_done until the deadline. */
+    AtTransportStatus_t (*abort_tx)(uint32_t batch);
+    /** Rebuild UART and clear stale interrupts. Only OK proves memory release. */
+    AtTransportStatus_t (*rebuild)(void);
+    /** Atomically return and clear the UART fault mask. */
+    uint32_t (*take_errors)(void);
 } AtTransport_t;
 
 /** Wrapping monotonic milliseconds. */

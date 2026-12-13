@@ -81,7 +81,8 @@ void at_feed(AtEngine_t *at, const uint8_t *data, uint16_t length)
         }
         else if (at->cr || ch == '\n' || !ch || (ch != '\r' && at->used >= sizeof at->line - 1))
         {
-            at->discard = true;
+            at->damaged = at->discard = true;
+            break;
         }
         else if (ch != '\r' && !at->discard)
         {
@@ -173,5 +174,5 @@ void at_reset(AtEngine_t *at)
 {
     at->descriptor = NULL;
     at->used = 0;
-    at->cr = at->discard = at->sent = false;
+    at->damaged = at->cr = at->discard = at->sent = false;
 }
