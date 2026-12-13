@@ -217,6 +217,7 @@ CellularError_t ml307_result(Ml307Network_t *net, AtResult_t result, uint32_t no
         {
             net->step = net->registered ? NET_APN : NET_REGISTRATION;
         }
+        status->error_state = status->state;
         status->raw_error = net->reason;
         status->last_error = step < NET_SIM ? CELLULAR_ERR_AT_RESPONSE :
                              step == NET_SIM ? CELLULAR_ERR_SIM : CELLULAR_ERR_NETWORK;

@@ -7,7 +7,7 @@
 static void stop(void)
 {
     assert(cellular_stop(90) == CELLULAR_OK);
-    cellular_process();
+    fake_finish_stop();
     fake = (Fake_t){0};
 }
 

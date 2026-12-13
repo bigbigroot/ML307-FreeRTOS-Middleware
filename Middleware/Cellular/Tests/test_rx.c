@@ -83,6 +83,6 @@ void test_rx(void)
     cellular_process();
     assert(fake.count == 8);
     assert(cellular_stop(81) == CELLULAR_OK);
-    cellular_process();
+    fake_finish_stop();
     fake = (Fake_t){0};
 }

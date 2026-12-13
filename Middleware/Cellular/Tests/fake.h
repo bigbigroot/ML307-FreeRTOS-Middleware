@@ -41,4 +41,6 @@ void fake_online(uint32_t id);
 void test_publish(void);
 /** Feed a module response for connection zero with packet id 18798. */
 void fake_modem_accept(void);
+/** Complete shutdown, simulating any clean disconnect. */
+void fake_finish_stop(void);
 #endif

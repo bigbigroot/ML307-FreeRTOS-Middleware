@@ -2,6 +2,7 @@
  * @ingroup cellular_freertos
  */
 #include "cellular_port_freertos.h"
+#include "cellular_port.h"
 #include <stdbool.h>
 #include "FreeRTOS.h"
 #include "task.h"
@@ -58,4 +59,13 @@ uint32_t cellular_freertos_wait(uint32_t wait_ms)
     uint32_t bits = 0;
     (void)xTaskNotifyWait(0U, UINT32_MAX, &bits, timeout);
     return bits;
+}
+
+/** Drive the permanent worker after binding. Wake bits only hint at pending work. */
+void cellular_freertos_run(void)
+{
+    for (;;)
+    {
+        (void)cellular_freertos_wait(cellular_process());
+    }
 }

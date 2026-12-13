@@ -28,6 +28,8 @@ typedef struct
     AtTransportStatus_t (*rebuild)(void);
     /** Atomically return and clear the UART fault mask. */
     uint32_t (*take_errors)(void);
+    /** Current RX occupancy, a scheduling hint. Read still determines actual consumption. */
+    uint16_t (*available)(void);
 } AtTransport_t;
 
 /** Wrapping monotonic milliseconds. */
@@ -60,6 +62,7 @@ typedef struct
 
 /** Link-time injection owned by the platform. */
 extern const CellularPort_t cellular_port;
-/** Execute one bounded iteration from the sole communication task. */
-void cellular_process(void);
+/** Execute one bounded iteration from the sole communication task.
+ * @return Maximum wait in milliseconds, zero when work remains. */
+uint32_t cellular_process(void);
 #endif

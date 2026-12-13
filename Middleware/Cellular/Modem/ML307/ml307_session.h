@@ -22,4 +22,9 @@ CellularError_t ml307_session_result(Ml307Session_t *session, AtResult_t result,
                                      CellularStatus_t *status, uint32_t now);
 /** Match decimal field of line terminated by delimiter. @return 0..65535 or -1. */
 int ml307_field(const char **line, char delimiter);
+#ifndef CFG_CELLULAR_STOP_MS
+#define CFG_CELLULAR_STOP_MS 1000U
+#endif
+/** Request disconnect of session via at at now. @return Command admitted. */
+bool ml307_disconnect(Ml307Session_t *session, AtEngine_t *at, uint32_t now);
 #endif

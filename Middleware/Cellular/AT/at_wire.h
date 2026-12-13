@@ -4,6 +4,10 @@
 #include "at_engine.h"
 #include "cellular_port.h"
 
+#ifndef CFG_CELLULAR_ABORT_MS
+#define CFG_CELLULAR_ABORT_MS 100U
+#endif
+
 /** Only the communication task changes the transport ownership flags. */
 typedef struct
 {

@@ -1,10 +1,6 @@
 /** @file Batch-specific driver ownership, bounded cancellation and isolation. */
 #include "at_wire.h"
 
-#ifndef CFG_CELLULAR_ABORT_MS
-#define CFG_CELLULAR_ABORT_MS 100U
-#endif
-
 /** Submit data of length bytes to uart if w is free. @return Admission status. */
 AtTransportStatus_t wire_write(AtWire_t *w, const AtTransport_t *uart,
                                const uint8_t *data, uint16_t length)

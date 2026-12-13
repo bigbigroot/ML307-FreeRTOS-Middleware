@@ -84,6 +84,7 @@ typedef struct
 {
     CellularState_t state;
     CellularError_t last_error;
+    CellularState_t error_state;
     int32_t raw_error;
     CellularNetworkStatus_t network_status;
     uint8_t signal_quality;
@@ -97,6 +98,7 @@ typedef struct
     uint32_t at_timeout_count, at_error_count, unknown_urc_count;
     uint32_t mqtt_reconnect_count, publish_fail_count, tx_pool_peak_usage;
     uint32_t modem_reset_count;
+    uint32_t worker_iterations, last_progress_tick;
 } CellularStatistics_t;
 
 /** Service contract for CellularEventType_t. */
@@ -120,6 +122,8 @@ typedef struct
     CellularError_t result;
     int32_t raw_error;
     CellularDelivery_t stage;
+    CellularError_t cause;
+    CellularState_t error_state;
     const char *topic;
     const uint8_t *payload;
     uint16_t length;

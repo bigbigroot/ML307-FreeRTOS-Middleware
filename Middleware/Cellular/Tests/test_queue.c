@@ -84,7 +84,7 @@ static void rotate(void)
     finish(8, "08");
     assert(fake.count == 8);
     assert(cellular_stop(71) == CELLULAR_OK);
-    cellular_process();
+    fake_finish_stop();
     fake = (Fake_t){0};
 }
 
@@ -92,7 +92,7 @@ static void rotate(void)
 static void shutdown_task(void)
 {
     assert(cellular_stop(71) == CELLULAR_OK);
-    cellular_process();
+    fake_finish_stop();
 }
 
 /** Compete for three normal slots, then lose registration during a high-priority transfer. */
@@ -127,7 +127,7 @@ void test_queue(void)
     cellular_process();
     assert(submit(12, CELL_HIGH) == CELLULAR_ERR_OFFLINE);
     assert(cellular_stop(71) == CELLULAR_OK);
-    cellular_process();
+    fake_finish_stop();
     for (unsigned i = 0; i < 8; ++i)
     {
         assert(terminals(i + 1, CELLULAR_ERR_OFFLINE) == (tasks[i].result == CELLULAR_OK));
@@ -162,7 +162,7 @@ void test_queue(void)
     assert(submit(2, CELL_NORMAL) == CELLULAR_OK);
     assert(cellular_cancel(2) == CELLULAR_OK);
     assert(cellular_stop(71) == CELLULAR_OK);
-    cellular_process();
+    fake_finish_stop();
     assert(terminals(2, CELLULAR_ERR_CANCELLED) == 2);
     assert(fake.events[fake.count - 1].type == CELLULAR_EVT_STOPPED);
     fake = (Fake_t){0};

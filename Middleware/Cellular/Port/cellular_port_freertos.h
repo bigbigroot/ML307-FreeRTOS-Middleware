@@ -36,5 +36,7 @@ void cellular_freertos_notify_isr(uint32_t bits);
  * @return Coalesced notification bits or zero on timeout.
  */
 uint32_t cellular_freertos_wait(uint32_t wait_ms);
+/** Run forever in the bound communication task after platform setup. */
+void cellular_freertos_run(void);
 #endif
 /** @} */

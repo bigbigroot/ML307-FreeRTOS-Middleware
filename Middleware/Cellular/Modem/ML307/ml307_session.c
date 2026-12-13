@@ -130,6 +130,7 @@ CellularError_t ml307_session_result(Ml307Session_t *s, AtResult_t result,
     if (result != AT_SUCCESS || (s->step == CONNECT && s->reason != 0) ||
         (s->step == SUBSCRIBE && s->reason != 1))
     {
+        status->error_state = status->state;
         status->state = CELL_BACKOFF;
         status->raw_error = s->reason;
         status->last_error = s->step == SSL ? CELLULAR_ERR_TLS :
@@ -150,4 +151,30 @@ CellularError_t ml307_session_result(Ml307Session_t *s, AtResult_t result,
         status->state = CELL_SUBSCRIBE;
     }
     return CELLULAR_OK;
+}
+
+/** Match the local disconnect notification in line with session context. @return Match. */
+static bool disconnected(const char *line, void *context)
+{
+    const Ml307Session_t *session = context;
+    const char prefix[] = "+MQTTURC: \"conn\",";
+    if (strncmp(line, prefix, sizeof prefix - 1))
+    {
+        return false;
+    }
+    line += sizeof prefix - 1;
+    return ml307_field(&line, ',') == session->connection && ml307_field(&line, 0) == 2;
+}
+
+/** Begin disconnect for s on idle at at now. @return Command admitted. */
+bool ml307_disconnect(Ml307Session_t *s, AtEngine_t *at, uint32_t now)
+{
+    /** Bound both response and notification waits within the worker shutdown budget. */
+    static const AtDescriptor_t command =
+    {
+        "AT+MQTTDISC=%s", CFG_CELLULAR_STOP_MS, CFG_CELLULAR_STOP_MS, NULL, disconnected
+    };
+    const char index[] = {(char)('0' + s->connection), 0};
+    const char *args[] = {index};
+    return at_begin(at, &command, s, now, args, 1);
 }

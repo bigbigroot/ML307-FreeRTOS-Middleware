@@ -144,8 +144,13 @@ static uint32_t take_errors(void)
     fake.errors = 0;
     return errors;
 }
+/** @return Number of bytes in the virtual RX ring. */
+static uint16_t available(void)
+{
+    return (uint16_t)fake.used;
+}
 /** Inject virtual UART. */
-static const AtTransport_t uart = {transmit, receive, done, abort_tx, rebuild, take_errors};
+static const AtTransport_t uart = {transmit, receive, done, abort_tx, rebuild, take_errors, available};
 /** Inject wrapping clock. */
 static const AtClock_t timer = {now};
 /** @return Whether board-specific supply timing has completed. */
@@ -163,3 +168,21 @@ static int32_t verify_tls(const char *host)
 static const ModemControl_t modem = {power, sim, power_ready, verify_tls};
 /** Bind the service to the host fixture. */
 const CellularPort_t cellular_port = {&uart, &timer, &modem, lock, unlock, wake};
+
+/** Acknowledge any clean disconnect on the active connection. */
+void fake_finish_stop(void)
+{
+    unsigned before = fake.length;
+    cellular_process();
+    if (fake.power)
+    {
+        char response[] = "OK\r\n+MQTTURC: \"conn\",0,2\r\n";
+        const char command[] = "AT+MQTTDISC=";
+        assert(fake.length == before + sizeof command + 1);
+        assert(!memcmp(fake.tx + before, command, sizeof command - 1));
+        strchr(response, ',')[1] = (char)fake.tx[before + sizeof command - 1];
+        fake_feed(response);
+        cellular_process();
+    }
+    assert(!fake.power && fake.events[fake.count - 1].type == CELLULAR_EVT_STOPPED);
+}

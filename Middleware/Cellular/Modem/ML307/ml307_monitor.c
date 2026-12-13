@@ -3,16 +3,6 @@
 #include "ml307_session.h"
 #include <string.h>
 
-#ifndef CFG_CELLULAR_MQTT_CHECK_MS
-#define CFG_CELLULAR_MQTT_CHECK_MS 60000U
-#endif
-#ifndef CFG_CELLULAR_REG_CHECK_MS
-#define CFG_CELLULAR_REG_CHECK_MS 60000U
-#endif
-#ifndef CFG_CELLULAR_CSQ_MS
-#define CFG_CELLULAR_CSQ_MS 30000U
-#endif
-
 /** Parse a complete MQTT state line for monitor context. @return Valid response. */
 static bool mqtt_info(const char *line, void *context)
 {
@@ -114,6 +104,7 @@ void ml307_monitor_result(Ml307Monitor_t *monitor, AtResult_t result, Ml307Netwo
     int value = result == AT_SUCCESS ? monitor->value : -1;
     if (monitor->query == &mqtt && value != 2)
     {
+        status->error_state = status->state;
         status->state = CELL_BACKOFF;
         status->last_error = CELLULAR_ERR_MQTT_CONNECT;
         status->raw_error = value;
@@ -122,6 +113,7 @@ void ml307_monitor_result(Ml307Monitor_t *monitor, AtResult_t result, Ml307Netwo
     {
         net->registered = false;
         net->step = NET_REGISTRATION;
+        status->error_state = status->state;
         status->state = CELL_REGISTER;
         status->network_status = CELL_NETWORK_UNKNOWN;
         status->last_error = CELLULAR_ERR_NETWORK;

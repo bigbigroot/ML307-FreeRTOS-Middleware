@@ -3,6 +3,16 @@
 #define ML307_MONITOR_H
 #include "ml307_network.h"
 
+#ifndef CFG_CELLULAR_MQTT_CHECK_MS
+#define CFG_CELLULAR_MQTT_CHECK_MS 60000U
+#endif
+#ifndef CFG_CELLULAR_REG_CHECK_MS
+#define CFG_CELLULAR_REG_CHECK_MS 60000U
+#endif
+#ifndef CFG_CELLULAR_CSQ_MS
+#define CFG_CELLULAR_CSQ_MS 30000U
+#endif
+
 /** Timestamps for each check, plus the outstanding query's result. */
 typedef struct
 {

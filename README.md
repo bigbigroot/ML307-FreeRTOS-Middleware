@@ -14,4 +14,4 @@ make clean test
 
 默认使用 cc，可用 `make clean test CC=clang` 指定编译器。生成的 `build/test` 使用可控毫秒时钟、模拟 UART、供电控制和事件记录器。测试将同步超时设为 32 ms，以验证 V04 回绕边界。目标板工具链与实测结果待确认。
 
-应用调用 [cellular.h](Middleware/Cellular/Include/cellular.h) 的小写 `cellular_` 接口。平台提供 [cellular_port.h](Middleware/Cellular/Port/cellular_port.h) 中的静态绑定，由通信任务独占调用 `cellular_process()`。C 代码按 [.clang-format](.clang-format) 使用 Allman 大括号及四空格缩进。
+应用调用 [cellular.h](Middleware/Cellular/Include/cellular.h) 的小写 `cellular_` 接口。平台提供 [cellular_port.h](Middleware/Cellular/Port/cellular_port.h) 中的静态绑定，由通信任务独占调用 `cellular_process()`。目标任务循环与监控接入见 [FreeRTOS 适配记录](Doc/HC32L196-Port.md)。C 代码按 [.clang-format](.clang-format) 使用 Allman 大括号及四空格缩进。

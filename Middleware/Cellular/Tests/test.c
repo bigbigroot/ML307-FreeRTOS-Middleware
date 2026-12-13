@@ -6,6 +6,14 @@
 
 /** Check concurrent publication and cancellation. */
 void test_queue(void);
+/** Check orderly and forced shutdown. */
+void test_stop(void);
+/** Check isolated TX storage on restart. */
+void test_forced_stop(void);
+/** Check health during prolonged offline operation. */
+void test_health(void);
+/** Check delivery evidence pending at shutdown. */
+void test_stop_ack(void);
 /** Check AT behaviour outside the public service. */
 void test_at(void);
 /** Check streamed downstream notifications. */
@@ -77,5 +85,9 @@ int main(void)
     fake = (Fake_t){0};
     test_publish();
     test_queue();
+    test_stop();
+    test_forced_stop();
+    test_health();
+    test_stop_ack();
     return 0;
 }

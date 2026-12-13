@@ -51,6 +51,8 @@ R1～R3 为配套项目资料，R4～R6 为厂商手册。本仓库列出引用�
 
 **CELL-03**　每次读取最多 64 B，建议每轮最多 4 批、处理 1 条普通请求，余量留到下一轮。先处理已到达的匹配结果，再裁决超时；同一事务只提交一次终态。堆积时不得带未读数据长睡。持续有数据时须测面板抖动，必要时设置有界让出窗口并复核 RX 余量。健康报告仅在事件循环完成有效检查后更新，即使离线也继续报告。最长等待小于系统监控期限，具体值由系统监控配置。
 
+通信任务调用 `cellular_process()` 推进一步，返回最大等待毫秒数。存在可处理的接收积压时返回 0。每轮完成后在同一临界区更新 RAM 统计中的 worker_iterations 和 last_progress_tick。外部监控以独立时钟观察巡检次数是否推进，离线和停止时任务仍巡检。参见 [FreeRTOS 接入](HC32L196-Port.md)。
+
 ## 3　通用 AT 引擎
 
 **AT-01**　每个静态只读描述符包含命令模板、预期信息行前缀、响应类型、响应与异步结果时限、解析和匹配函数。动态参数由 ML307 构造器写入限长缓冲区。截断、非法引号、换行及超限输入在发送前拒绝。活动事务保存描述符、阶段、起始时刻、连接 ID、可用的消息 ID、传输批次和结果。分段发送期间禁止插入其他指令。
@@ -226,6 +228,7 @@ typedef enum
 typedef struct {
     CellularState_t state;
     CellularError_t last_error;
+    CellularState_t error_state;
     int32_t raw_error;
     CellularNetworkStatus_t network_status;
     uint8_t signal_quality;
@@ -237,6 +240,7 @@ typedef struct {
     uint32_t at_timeout_count, at_error_count, unknown_urc_count;
     uint32_t mqtt_reconnect_count, publish_fail_count, tx_pool_peak_usage;
     uint32_t modem_reset_count;
+    uint32_t worker_iterations, last_progress_tick;
 } CellularStatistics_t;
 
 typedef enum {
@@ -256,6 +260,8 @@ typedef struct {
     CellularError_t result;
     int32_t raw_error;
     CellularDelivery_t stage;
+    CellularError_t cause;
+    CellularState_t error_state;
     const char *topic;
     const uint8_t *payload;
     uint16_t length;
@@ -290,6 +296,8 @@ CellularError_t cellular_get_statistics(CellularStatistics_t *out);
 
 所有回调由通信任务执行，临界区内禁止调用用户代码。应用任务可提交请求和读取快照，ISR 只调用驱动桥接接口。错误按传输、AT、SIM、网络、MQTT 分层映射，保留模块原始原因和发生阶段。已可能交付的发布优先返回 DELIVERY_UNKNOWN，并保留根因供诊断。
 
+停止时先核对本轮已收到的完整发布确认，再结清发布请求。缺失确认且整帧已交给 UART 时，结果为 DELIVERY_UNKNOWN。同步且已连接时发送 MQTTDISC，等待 OK 和当前连接的本地主动断开通知，超时后执行有界中止。断开故障另发 ERROR，STOPPED 仅表示服务已停。error_state 记录故障发生时的服务状态，PUBLISH_DONE 的 cause 保留交付未知的根因。驱动隔离期间保留原发送区，重新启动须等待匹配的释放证据。
+
 ### 6.1 Port 与内部接口
 
 ```c
@@ -306,6 +314,7 @@ typedef struct {
     AtTransportStatus_t (*abort_tx)(uint32_t batch);
     AtTransportStatus_t (*rebuild)(void);
     uint32_t (*take_errors)(void);
+    uint16_t (*available)(void);
 } AtTransport_t;
 
 typedef struct {
@@ -344,7 +353,7 @@ void MqttManager_Process(MqttManager_t *mqtt, uint32_t now_ms);
 
 - **PORT-03**　TX 超时先冻结缓冲区并请求 abort_tx。仅当返回 OK 明确保证停止访问，或已收到对应批次的停止完成证据，才释放。BUSY 继续等待至中止期限，ERROR 或超期则重新初始化 UART。仍不能证明已停用时隔离缓冲区并报告故障，禁止无限循环复位。重新发送前清旧中断和旧通知，使用发送代次核对迟到事件。tx_done 仅消费指定代次的完成证据。中止等待 CFG_CELLULAR_ABORT_MS 初值 100 ms，rebuild 仅在返回 OK 时证明可释放。
 
-- **PORT-04**　RX 单生产者、单消费者，先提交字节再发布写索引。以 read 实际返回值为准。take_errors 原子取走错误锁存，累计溢出计数独立保存。确认现有实现是否保留一个空槽。
+- **PORT-04**　RX 单生产者、单消费者，先提交字节再发布写索引。available 返回可读字节数，供调度及 rx_peak_usage 采样，消费以 read 实际返回值为准。take_errors 原子取走错误锁存，累计溢出计数独立保存。确认现有实现是否保留一个空槽。
 
 - **PORT-05**　毫秒时基使用无符号差值 `(uint32_t)(now - start) >= timeout`。限制检查间隔与时限，确保不会跨过整个回绕周期才检查。tick 非 1 ms 时由 Port 做带宽足够的换算与回绕处理，等待时间向上取整。单元测试替换时钟，禁止靠真实睡眠验证超时。
 
@@ -364,6 +373,8 @@ void MqttManager_Process(MqttManager_t *mqtt, uint32_t now_ms);
 | CFG_CELLULAR_HEX_CHUNK_BYTES | 128 | B，每段编码最多 64 B 原始数据 |
 | CFG_CELLULAR_TX_SLOTS | 4 | 个，含活动发布 |
 | CFG_CELLULAR_TX_HIGH_RESERVED | 1 | 个，高优先级专用 |
+| CFG_CELLULAR_HEALTH_MS | 100 | 巡检最大等待毫秒，按系统监控期限调整 |
+| CFG_CELLULAR_STOP_MS | 1000 | 主动断开总等待毫秒，另计 UART 中止期限 |
 | CFG_CELLULAR_TASK_PRIORITY | 3 | FreeRTOS 任务优先级 |
 | CFG_CELLULAR_TASK_STACK_WORDS | 512 | 个 StackType_t，按每元素 4 B 估算 |
 | CFG_NET_INIT_TIMEOUT_MS | 30000 | ms，R3 §8.1.3，上电初始化等待上限 |
@@ -400,7 +411,7 @@ void MqttManager_Process(MqttManager_t *mqtt, uint32_t now_ms);
 
 ## 8　验证计划与验收条件
 
-以下均为计划，未执行。PC 测试用可控时钟、假串口和事件记录器，逐条检查事件顺序、请求 ID、最终通知数、资源回收及未预期的串口写入。样机测试保存固件标识、脱敏日志、串口时间戳、代理侧报文及运行统计。
+以下列出验收目标，PC 测试不覆盖样机与平台验收。PC 测试用可控时钟、假串口和事件记录器，逐条检查事件顺序、请求 ID、最终通知数、资源回收及未预期的串口写入。样机测试保存固件标识、脱敏日志、串口时间戳、代理侧报文及运行统计。
 
 | ID / 层级 | 输入或故障注入 | 通过条件 |
 |---|---|---|
@@ -412,16 +423,16 @@ void MqttManager_Process(MqttManager_t *mqtt, uint32_t now_ms);
 | V06 组件 | 注入错误连接索引和 mid，conn 成功后分别注入 suback=128 和降级 0，随后重连并成功订阅 | 首次不在线，重新订阅成功后通知 ONLINE，旧会话 mid 不结束新发布 |
 | V07 组件 | 30 s 无网、锁定标志有效，后续恢复在线并稳定 60 s | 每次启动仅一次 INIT_DONE，保留锁定，后台重连，在线后失败计数清零 |
 | V08 组件 | 3 个普通发布占槽后提交普通及高优先级请求，再提交第 5 个请求 | 普通请求不能占保留槽，高优先级可占，满池明确拒绝。未受理项无回调 |
-| V09 组件 | 并发取消、出队、断线及 Stop，模拟用户返回后改写原载荷 | 发送副本不变，每个已受理 ID 仅一次终态，空闲后全部槽位可复用 |
+| V09 组件 | 并发取消、出队、断线、满池 Stop、断开超时及重启，模拟用户返回后改写原载荷 | 发送副本不变，每个已受理 ID 仅一次终态，空闲后全部槽位可复用 |
 | V10 集成 | 发 86 B、257 B 二进制帧，抓取 AT、HEX 和代理端载荷 | 分别对应 172、514 个 HEX 字符，代理端逐字节一致。最大帧分五段，无额外 NUL |
 | V11 故障 | 在 TX 中途超时，abort 返回 BUSY 或 ERROR，再注入旧 TX_DONE | 确认停止前不覆盖发送区，旧事件不推进新事务。重建失败隔离缓冲，仅匹配的完成证据可解除隔离 |
 | V12 故障 | 环形缓冲区溢出和 UART 错误，随后恢复链路 | 统计增加，无残帧触发控制。排空存量后以 AT+CSQ 的信息行和 OK 恢复，探测失败触发一次模组重启 |
-| V13 故障 | QoS 1 发布后模块掉电、PUBACK 丢失、旧确认迟到 | 结果未知不被误报为成功或自动重发。QoS 0 不伪造代理确认 |
+| V13 故障 | QoS 1 发布后模块掉电、PUBACK 丢失、停止前已到与停止后迟到的确认 | 结果未知不被误报为成功或自动重发。QoS 0 不伪造代理确认 |
 | V14 集成 | 错误凭据、TLS 配置检查失败、不可验证证书、断网、拔除测试 SIM 或模拟 SIM 错误、注册拒绝、错误 APN/CID、未激活和无效地址 | 保留 SIM 和注册原因，数据可用前禁止建连，区分失败层级，限频恢复，无明文回退、无凭据日志，正常离线不触发看门狗 |
 | V15 系统 | 十端口同时结束并补报，插入停止与锁定命令，随后同端口新订单生效 | 优先向控制任务投递，待发旧记录取消，已进入发送的记录可追踪。实测控制延迟与面板抖动 |
 | V16 系统 | 资源满载下读取链接映射、队列峰值和栈高水位 | 通信静态预算 ≤8192 B，无越界、栈溢出和正常负载下的 RX 丢失。记录最小剩余栈并评审裕量 |
 | V17 长稳 | 72 h 周期上报、下行、反复断网重连，末尾清空工作队列 | 无异常复位、死锁或槽位泄漏，URC 节点数不增长，受理数等于终态数。注入错误与统计可对应 |
-| V18 监控 | 分别保持离线健康循环和模拟任务卡死 | 前者持续报告健康，后者在系统监控期限内被识别 |
+| V18 监控 | 并发读取巡检统计，分别保持离线健康循环和模拟任务卡死，注入超过 256 B 的积压 | 健康循环持续推进，积压时零等待，卡死在系统监控期限内被识别 |
 
 ## 9　联调关闭条件与决策追溯
 

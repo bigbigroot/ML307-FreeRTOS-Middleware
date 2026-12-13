@@ -39,8 +39,9 @@ typedef struct
     AtUrcNode_t mqtt;
     PublishPool_t pool;
     Ml307Publish_t tx;
+    uint8_t batches_left;
     bool init_done, started;
-    uint32_t started_at;
+    uint32_t started_at, stopping_at;
     Retry_t retry;
     Ml307Monitor_t monitor;
 } CellularContext_t;
@@ -52,6 +53,10 @@ static CellularContext_t service;
 static void registration(const uint8_t *data, uint16_t length, void *context)
 {
     CellularContext_t *c = context;
+    if (c->status.state == CELL_STOPPING)
+    {
+        return;
+    }
     if (length != 9 || data[7] != ' ' || data[8] < '0' || data[8] > '5')
     {
         return;
@@ -66,6 +71,7 @@ static void registration(const uint8_t *data, uint16_t length, void *context)
         if (c->net.step == NET_READY)
         {
             c->session.connected = c->session.subscribed = false;
+            c->status.error_state = c->status.state;
             c->status.last_error = CELLULAR_ERR_NETWORK;
             c->status.raw_error = c->net.reason;
             c->net.step = NET_REGISTRATION;
@@ -84,6 +90,10 @@ static void registration(const uint8_t *data, uint16_t length, void *context)
 static void mqtt_urc(const uint8_t *data, uint16_t length, void *context)
 {
     CellularContext_t *c = context;
+    if (c->status.state == CELL_STOPPING)
+    {
+        return;
+    }
     const char *line = (const char *)data;
     const char drop[] = "+MQTTURC: \"drop\",";
     bool lost = !strncmp(line, drop, sizeof drop - 1);
@@ -123,6 +133,7 @@ static void mqtt_urc(const uint8_t *data, uint16_t length, void *context)
                 c->session.connected = c->session.subscribed = false;
                 c->session.reason = code;
                 cellular_port.lock();
+                c->status.error_state = c->status.state;
                 c->status.state = CELL_BACKOFF;
                 c->status.last_error = CELLULAR_ERR_MQTT_CONNECT;
                 c->status.raw_error = code;
@@ -330,9 +341,11 @@ CellularError_t cellular_get_statistics(CellularStatistics_t *out)
 static void emit(CellularContext_t *c, CellularEventType_t type, uint32_t id, CellularError_t result)
 {
     CellularEvent_t event = {.type = type, .request_id = id, .result = result};
-    if (type == CELLULAR_EVT_ERROR)
+    if (type == CELLULAR_EVT_ERROR || (type == CELLULAR_EVT_OFFLINE && result != CELLULAR_ERR_CANCELLED))
     {
         event.raw_error = c->status.raw_error;
+        event.error_state = c->status.error_state;
+        event.cause = result;
     }
     c->cb(&event, c->context);
 }
@@ -358,6 +371,9 @@ static void publish_done(CellularContext_t *c, CellularError_t cause, int32_t ra
     cellular_port.lock();
     if (cause != CELLULAR_OK)
     {
+        event.cause = cause;
+        event.error_state = cause == CELLULAR_ERR_CANCELLED ? CELL_STOPPING : CELL_ONLINE;
+        c->status.error_state = event.error_state;
         c->status.last_error = cause;
         c->status.raw_error = raw;
         ++c->stats.publish_fail_count;
@@ -423,7 +439,7 @@ static AtResult_t pump_at(CellularContext_t *c)
             cellular_port.unlock();
         }
     }
-    for (unsigned i = 0; i < 4; ++i)
+    while (c->batches_left)
     {
         uint8_t bytes[64];
         uint16_t n = cellular_port.uart->read(bytes, sizeof bytes);
@@ -432,6 +448,7 @@ static AtResult_t pump_at(CellularContext_t *c)
         {
             break;
         }
+        --c->batches_left;
         if (!w->errors && !at->damaged)
         {
             at_feed(at, bytes, n);
@@ -487,6 +504,8 @@ static AtTransportStatus_t release_tx(CellularContext_t *c)
     if (result == AT_TRANSPORT_ERROR && !isolated)
     {
         cellular_port.lock();
+        c->status.error_state = c->status.state;
+        c->status.raw_error = AT_TRANSPORT_ERROR;
         c->status.last_error = CELLULAR_ERR_UART;
         ++c->stats.at_error_count;
         cellular_port.unlock();
@@ -501,6 +520,7 @@ static void lose_sync(CellularContext_t *c, AtResult_t result)
     CellularError_t error = result == AT_TIMEOUT ? CELLULAR_ERR_AT_TIMEOUT :
                             result == AT_FAULT ? c->wire.fault : CELLULAR_ERR_AT_RESPONSE;
     cellular_port.lock();
+    c->status.error_state = c->status.state;
     c->status.state = CELL_BACKOFF;
     c->status.last_error = error;
     c->status.raw_error = (int32_t)c->wire.errors;
@@ -585,7 +605,7 @@ static void recover(CellularContext_t *c)
         }
         /* Discard pre-probe backlog, including replies accumulated during abort. */
         uint8_t stale[64];
-        for (unsigned i = 0; i < 4; ++i)
+        while (c->batches_left)
         {
             uint16_t n = cellular_port.uart->read(stale, sizeof stale);
             if (!n)
@@ -595,7 +615,7 @@ static void recover(CellularContext_t *c)
             cellular_port.lock();
             c->stats.uart_rx_bytes += n;
             cellular_port.unlock();
-            if (i == 3)
+            if (!--c->batches_left)
             {
                 return;
             }
@@ -639,10 +659,95 @@ static void recover(CellularContext_t *c)
     cellular_port.unlock();
 }
 
-/** Pump the worker once. Only the worker writes protocol state. */
-void cellular_process(void)
+/** Settle accepted requests in c before cutting power. Only a synchronized command
+ * channel can issue MQTTDISC. Preserve quarantined UART storage across start/stop.
+ * @param start Startup request identifier.
+ * @param stop Shutdown request identifier.
+ */
+static void process_stop(CellularContext_t *c, uint32_t start, uint32_t stop)
 {
-    CellularContext_t *c = &service;
+    uint32_t now = cellular_port.clock->get_time_ms();
+    if (c->status.state != CELL_STOPPING)
+    {
+        bool online = c->status.state == CELL_ONLINE;
+        /* Consume evidence already available without starting another data segment. */
+        if (c->tx.slot && c->tx.offset == c->tx.slot->length)
+        {
+            AtResult_t result = pump_at(c);
+            if (result != AT_WAITING || c->status.state != CELL_ONLINE)
+            {
+                process_publish(c, result, now);
+            }
+        }
+        bool can_disconnect = c->session.connected && !c->wire.recovering &&
+                              !c->wire.pending && (!c->at.descriptor || c->at.ok);
+        cellular_port.lock();
+        c->status.state = CELL_STOPPING;
+        cellular_port.unlock();
+        c->stopping_at = now;
+        if (c->tx.slot)
+        {
+            publish_done(c, CELLULAR_ERR_CANCELLED, 0);
+        }
+        drain_publish(c, CELLULAR_ERR_CANCELLED);
+        if (!c->init_done)
+        {
+            emit(c, CELLULAR_EVT_INIT_DONE, start, CELLULAR_ERR_CANCELLED);
+        }
+        if (online)
+        {
+            emit(c, CELLULAR_EVT_OFFLINE, 0, CELLULAR_ERR_CANCELLED);
+        }
+        at_reset(&c->at);
+        if (can_disconnect)
+        {
+            ml307_disconnect(&c->session, &c->at, now);
+        }
+    }
+    if (c->at.descriptor)
+    {
+        AtResult_t result = pump_at(c);
+        if (result == AT_WAITING && now - c->stopping_at < CFG_CELLULAR_STOP_MS)
+        {
+            return;
+        }
+        if (result != AT_SUCCESS)
+        {
+            bool timeout = result == AT_TIMEOUT || result == AT_WAITING;
+            CellularError_t error = timeout ? CELLULAR_ERR_AT_TIMEOUT :
+                                    result == AT_FAULT ? c->wire.fault : CELLULAR_ERR_AT_RESPONSE;
+            cellular_port.lock();
+            c->status.error_state = CELL_STOPPING;
+            c->status.last_error = error;
+            c->status.raw_error = (int32_t)c->wire.errors;
+            c->stats.at_timeout_count += timeout;
+            c->stats.at_error_count += !timeout;
+            c->stats.rx_overflow_count += error == CELLULAR_ERR_RX_OVERFLOW;
+            cellular_port.unlock();
+            emit(c, CELLULAR_EVT_ERROR, 0, error);
+        }
+        at_reset(&c->at);
+    }
+    if (release_tx(c) == AT_TRANSPORT_BUSY)
+    {
+        return;
+    }
+    c->wire.probing = c->wire.recovering = c->wire.reset_due = c->wire.reset_used = false;
+    cellular_port.modem->set_power(false);
+    cellular_port.modem->set_sim_power(false);
+    c->started = c->init_done = false;
+    c->session = (Ml307Session_t){0};
+    cellular_port.lock();
+    c->start_id = c->stop_id = 0;
+    c->status.state = CELL_OFF;
+    c->status.network_status = CELL_NETWORK_UNKNOWN;
+    cellular_port.unlock();
+    emit(c, CELLULAR_EVT_STOPPED, stop, CELLULAR_OK);
+}
+
+/** Pump worker c once. Only the worker writes protocol state. */
+static void process_requests(CellularContext_t *c)
+{
     cellular_port.lock();
     uint32_t start = c->start_id, stop = c->stop_id;
     cellular_port.unlock();
@@ -650,36 +755,12 @@ void cellular_process(void)
     {
         return;
     }
-    drain_publish(c, CELLULAR_OK);
     if (stop)
     {
-        if (release_tx(c) == AT_TRANSPORT_BUSY)
-        {
-            return;
-        }
-        if (c->tx.slot)
-        {
-            publish_done(c, CELLULAR_ERR_CANCELLED, 0);
-        }
-        drain_publish(c, CELLULAR_ERR_CANCELLED);
-        c->wire.probing = c->wire.recovering = c->wire.reset_due = c->wire.reset_used = false;
-        cellular_port.modem->set_power(false);
-        cellular_port.modem->set_sim_power(false);
-        if (!c->init_done)
-        {
-            emit(c, CELLULAR_EVT_INIT_DONE, start, CELLULAR_ERR_CANCELLED);
-        }
-        c->started = c->init_done = false;
-        c->session = (Ml307Session_t){0};
-        cellular_port.lock();
-        c->start_id = c->stop_id = 0;
-        c->status.state = CELL_OFF;
-        c->status.network_status = CELL_NETWORK_UNKNOWN;
-        at_reset(&c->at);
-        cellular_port.unlock();
-        emit(c, CELLULAR_EVT_STOPPED, stop, CELLULAR_OK);
+        process_stop(c, start, stop);
         return;
     }
+    drain_publish(c, CELLULAR_OK);
     uint32_t now = cellular_port.clock->get_time_ms();
     if (!c->started)
     {
@@ -710,6 +791,7 @@ void cellular_process(void)
         cellular_port.lock();
         c->status.signal_quality = 99;
         c->status.raw_error = 0;
+        c->status.error_state = CELL_OFF;
         c->status.last_error = CELLULAR_OK;
         c->status.state = CELL_BOOT;
         cellular_port.unlock();
@@ -750,9 +832,10 @@ void cellular_process(void)
         int32_t code = modem->verify_tls_profile ? modem->verify_tls_profile(c->cfg.host) : -1;
         cellular_port.lock();
         c->status.state = code ? CELL_BACKOFF : CELL_CONNECT;
-        c->status.raw_error = code;
         if (code)
         {
+            c->status.error_state = CELL_CONNECT;
+            c->status.raw_error = code;
             c->status.last_error = CELLULAR_ERR_TLS;
         }
         cellular_port.unlock();
@@ -768,6 +851,8 @@ void cellular_process(void)
         !ml307_session_schedule(&c->session, &c->at, &c->cfg, c->rx_topic, now))
     {
         cellular_port.lock();
+        c->status.error_state = c->status.state;
+        c->status.raw_error = 0;
         c->status.state = CELL_BACKOFF;
         c->status.last_error = CELLULAR_ERR_INVALID_PARAM;
         cellular_port.unlock();
@@ -848,4 +933,112 @@ void cellular_process(void)
         drain_publish(c, CELLULAR_ERR_OFFLINE);
         emit(c, CELLULAR_EVT_OFFLINE, 0, c->status.last_error);
     }
+}
+
+#ifndef CFG_CELLULAR_HEALTH_MS
+#define CFG_CELLULAR_HEALTH_MS 100U
+#endif
+
+/** Reduce wait to the time remaining on a wrapping timer since start at now. */
+static void limit_wait(uint32_t *wait, uint32_t now, uint32_t start, uint32_t duration)
+{
+    uint32_t age = now - start;
+    uint32_t left = age >= duration ? 0 : duration - age;
+    if (left < *wait)
+    {
+        *wait = left;
+    }
+}
+
+/** @return Worker c's next deadline in ms from now, including periodic health checks. */
+static uint32_t next_wait(CellularContext_t *c, uint32_t now)
+{
+    uint32_t wait = CFG_CELLULAR_HEALTH_MS;
+    if (!c->start_id)
+    {
+        return wait;
+    }
+    if (!c->started || (c->stop_id && c->status.state != CELL_STOPPING))
+    {
+        return 0;
+    }
+    if (!c->init_done && !c->stop_id)
+    {
+        limit_wait(&wait, now, c->started_at, CFG_CELLULAR_INIT_TIMEOUT_MS);
+    }
+    if (c->wire.aborting)
+    {
+        limit_wait(&wait, now, c->wire.abort_since, CFG_CELLULAR_ABORT_MS);
+        return wait;
+    }
+    if (c->wire.isolated)
+    {
+        return wait;
+    }
+    if (c->stop_id)
+    {
+        limit_wait(&wait, now, c->stopping_at, CFG_CELLULAR_STOP_MS);
+    }
+    if (c->at.descriptor)
+    {
+        const AtDescriptor_t *d = c->at.descriptor;
+        limit_wait(&wait, now, c->at.since, c->at.timing_async ? d->async_ms : d->response_ms);
+    }
+    else if (c->wire.recovering)
+    {
+        if (c->wire.reset_due && c->wire.reset_used)
+        {
+            limit_wait(&wait, now, c->wire.retry_since, 60000U);
+        }
+        else
+        {
+            return 0;
+        }
+    }
+    else if (c->status.state == CELL_BACKOFF)
+    {
+        limit_wait(&wait, now, c->retry.since, c->retry.delay);
+    }
+    else if (c->status.state == CELL_ONLINE)
+    {
+        if (c->pool.count)
+        {
+            return 0;
+        }
+        limit_wait(&wait, now, c->monitor.mqtt, CFG_CELLULAR_MQTT_CHECK_MS);
+        limit_wait(&wait, now, c->monitor.registration, CFG_CELLULAR_REG_CHECK_MS);
+        limit_wait(&wait, now, c->monitor.signal, CFG_CELLULAR_CSQ_MS);
+    }
+    else if (c->net.step != NET_SYNC || c->status.state == CELL_OFF || c->net.delay)
+    {
+        limit_wait(&wait, now, c->net.since, c->net.delay);
+    }
+    return wait;
+}
+
+/** Complete one inspection and then publish progress. @return Maximum worker wait in ms. */
+uint32_t cellular_process(void)
+{
+    CellularContext_t *c = &service;
+    uint16_t used = cellular_port.uart->available();
+    c->batches_left = 4;
+    process_requests(c);
+    uint16_t remaining = cellular_port.uart->available();
+    uint32_t now = cellular_port.clock->get_time_ms();
+    cellular_port.lock();
+    if (used > c->stats.rx_peak_usage)
+    {
+        c->stats.rx_peak_usage = used;
+    }
+    uint32_t wait = next_wait(c, now);
+    if (remaining && c->start_id && !c->wire.aborting && !c->wire.isolated &&
+        !(c->wire.reset_due && c->wire.reset_used) &&
+        (c->at.descriptor || c->wire.recovering || c->net.step != NET_SYNC))
+    {
+        wait = 0;
+    }
+    ++c->stats.worker_iterations;
+    c->stats.last_progress_tick = now;
+    cellular_port.unlock();
+    return wait;
 }
