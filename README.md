@@ -6,7 +6,7 @@
 
 ## PC 构建与测试
 
-安装 Make 和支持 C11 的编译器，在仓库根目录执行以下命令。
+安装 Make、POSIX Threads 和支持 C11 的编译器，在仓库根目录执行以下命令。
 
 ```sh
 make clean test

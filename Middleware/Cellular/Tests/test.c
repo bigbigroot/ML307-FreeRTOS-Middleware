@@ -4,6 +4,8 @@
 #include <assert.h>
 #include <string.h>
 
+/** Check concurrent publication and cancellation. */
+void test_queue(void);
 /** Check AT behaviour outside the public service. */
 void test_at(void);
 /** Check streamed downstream notifications. */
@@ -74,5 +76,6 @@ int main(void)
     test_recovery();
     fake = (Fake_t){0};
     test_publish();
+    test_queue();
     return 0;
 }

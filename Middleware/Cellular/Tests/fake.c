@@ -1,6 +1,12 @@
 /** @file Deterministic host Port. */
 #include "fake.h"
 #include <assert.h>
+#include <pthread.h>
+
+/** Real mutual exclusion for racing task calls. */
+static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+/** Track lock ownership per task for callback assertions. */
+static _Thread_local bool locked;
 #include <string.h>
 
 /** Host fixture owned by the test runner. */
@@ -45,7 +51,7 @@ static AtTransportStatus_t transmit(const uint8_t *data, uint16_t length, uint32
 void record(const CellularEvent_t *event, void *context)
 {
     Fake_t *f = context;
-    assert(!f->locked && f->count < sizeof f->events / sizeof f->events[0]);
+    assert(!locked && f->count < sizeof f->events / sizeof f->events[0]);
     if (event->type == CELLULAR_EVT_INIT_DONE && event->result != CELLULAR_ERR_CANCELLED)
     {
         ++f->restores;
@@ -86,19 +92,27 @@ static void sim(bool on)
 /** Detect accidental nested locks. */
 static void lock(void)
 {
-    assert(!fake.locked);
-    fake.locked = true;
+    assert(!locked);
+    assert(!pthread_mutex_lock(&mutex));
+    locked = true;
 }
 /** Release the virtual lock. */
 static void unlock(void)
 {
-    assert(fake.locked);
-    fake.locked = false;
+    assert(locked);
+    locked = false;
+    assert(!pthread_mutex_unlock(&mutex));
+    if (fake.after_unlock)
+    {
+        void (*run)(void) = fake.after_unlock;
+        fake.after_unlock = NULL;
+        run();
+    }
 }
 /** The test manually steps the worker. */
 static void wake(void)
 {
-    assert(!fake.locked);
+    assert(!locked);
 }
 /** Consume a matching batch. @return True when the driver has released memory. */
 static bool done(uint32_t batch)

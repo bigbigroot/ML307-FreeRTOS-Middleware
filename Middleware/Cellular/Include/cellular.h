@@ -145,4 +145,7 @@ CellularError_t cellular_get_statistics(CellularStatistics_t *out);
  * request_id. A synchronous error never generates a completion. */
 CellularError_t cellular_publish(const char *topic, const uint8_t *payload, uint16_t length,
                                  uint8_t qos, CellularPriority_t priority, uint32_t request_id);
+/** Cancel queued request_id. @return OK promises asynchronous CANCELLED, BUSY for
+ * an active or already cancelling request, NOT_FOUND for an unknown or finished id. */
+CellularError_t cellular_cancel(uint32_t request_id);
 #endif

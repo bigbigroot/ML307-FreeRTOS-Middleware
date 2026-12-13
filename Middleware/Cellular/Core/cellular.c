@@ -6,6 +6,7 @@
 #include "at_wire.h"
 #include "../Modem/ML307/ml307_publish.h"
 #include "lifecycle.h"
+#include "publish_pool.h"
 #include "../Modem/ML307/ml307_monitor.h"
 #include "../Modem/ML307/ml307_rx.h"
 #include <string.h>
@@ -36,7 +37,7 @@ typedef struct
     Ml307Session_t session;
     Ml307Rx_t rx;
     AtUrcNode_t mqtt;
-    PublishSlot_t slot;
+    PublishPool_t pool;
     Ml307Publish_t tx;
     bool init_done, started;
     uint32_t started_at;
@@ -213,7 +214,8 @@ static CellularError_t request(CellularContext_t *c, uint32_t id, bool stop)
         return c->cb ? CELLULAR_ERR_INVALID_PARAM : CELLULAR_ERR_NOT_INITIALIZED;
     }
     cellular_port.lock();
-    if (c->stop_id || stop != (c->start_id != 0) || id == c->start_id)
+    if (c->stop_id || stop != (c->start_id != 0) || id == c->start_id ||
+        pool_contains(&c->pool, id))
     {
         cellular_port.unlock();
         return CELLULAR_ERR_BUSY;
@@ -256,19 +258,46 @@ CellularError_t cellular_publish(const char *topic, const uint8_t *payload, uint
         cellular_port.unlock();
         return CELLULAR_ERR_OFFLINE;
     }
-    if (c->slot.id)
+    if (pool_contains(&c->pool, request_id))
     {
         cellular_port.unlock();
+        return CELLULAR_ERR_BUSY;
+    }
+    PublishSlot_t *slot = pool_reserve(&c->pool, request_id, priority, &c->stats);
+    cellular_port.unlock();
+    if (!slot)
+    {
         return CELLULAR_ERR_NO_RESOURCE;
     }
-    c->slot.id = request_id;
-    c->slot.length = length;
-    c->slot.qos = qos;
-    memcpy(c->slot.bytes, payload, length);
-    c->stats.tx_pool_peak_usage = 1;
+    slot->length = length;
+    slot->qos = qos;
+    memcpy(slot->bytes, payload, length);
+    cellular_port.lock();
+    bool committed = pool_commit(&c->pool, slot, c->status.state == CELL_ONLINE && !c->stop_id);
     cellular_port.unlock();
+    if (!committed)
+    {
+        return CELLULAR_ERR_OFFLINE;
+    }
     cellular_port.wake();
     return CELLULAR_OK;
+}
+
+/** Withdraw queued request_id before dequeue. @return Synchronous cancellation status. */
+CellularError_t cellular_cancel(uint32_t request_id)
+{
+    if (!service.cb || !request_id)
+    {
+        return service.cb ? CELLULAR_ERR_INVALID_PARAM : CELLULAR_ERR_NOT_INITIALIZED;
+    }
+    cellular_port.lock();
+    CellularError_t result = pool_cancel(&service.pool, request_id);
+    cellular_port.unlock();
+    if (result == CELLULAR_OK)
+    {
+        cellular_port.wake();
+    }
+    return result;
 }
 
 /** Copy status to out. @return Query result. */
@@ -333,19 +362,34 @@ static void publish_done(CellularContext_t *c, CellularError_t cause, int32_t ra
         c->status.raw_error = raw;
         ++c->stats.publish_fail_count;
     }
-    c->slot.id = 0;
+    pool_release(&c->pool);
     *tx = (Ml307Publish_t){0};
     cellular_port.unlock();
     c->cb(&event, c->context);
+}
+
+/** Return pending publications in c with result before notifying shutdown or disconnect. */
+static void drain_publish(CellularContext_t *c, CellularError_t result)
+{
+    CellularEvent_t events[CFG_CELLULAR_TX_SLOTS];
+    cellular_port.lock();
+    unsigned count = pool_drain(&c->pool, events, result);
+    c->stats.publish_fail_count += count;
+    cellular_port.unlock();
+    for (unsigned i = 0; i < count; ++i)
+    {
+        c->cb(&events[i], c->context);
+    }
 }
 
 /** Start c's publication on an idle engine at now. */
 static void schedule_publish(CellularContext_t *c, uint32_t now)
 {
     cellular_port.lock();
-    bool ready = c->slot.id && !c->stop_id && c->status.state == CELL_ONLINE;
+    const PublishSlot_t *slot = !c->stop_id && c->status.state == CELL_ONLINE ?
+                                pool_next(&c->pool) : NULL;
     cellular_port.unlock();
-    if (ready && !ml307_publish_begin(&c->tx, &c->slot, c->session.connection,
+    if (slot && !ml307_publish_begin(&c->tx, slot, c->session.connection,
                                       c->tx_topic, &c->at, now))
     {
         publish_done(c, CELLULAR_ERR_INVALID_PARAM, 0);
@@ -606,17 +650,18 @@ void cellular_process(void)
     {
         return;
     }
+    drain_publish(c, CELLULAR_OK);
     if (stop)
     {
         if (release_tx(c) == AT_TRANSPORT_BUSY)
         {
             return;
         }
-        if (c->slot.id)
+        if (c->tx.slot)
         {
-            c->tx.slot = &c->slot;
             publish_done(c, CELLULAR_ERR_CANCELLED, 0);
         }
+        drain_publish(c, CELLULAR_ERR_CANCELLED);
         c->wire.probing = c->wire.recovering = c->wire.reset_due = c->wire.reset_used = false;
         cellular_port.modem->set_power(false);
         cellular_port.modem->set_sim_power(false);
@@ -796,11 +841,11 @@ void cellular_process(void)
     if (previous == CELL_ONLINE && c->status.state != CELL_ONLINE)
     {
         c->session.connected = c->session.subscribed = false;
-        if (c->slot.id)
+        if (c->tx.slot)
         {
-            c->tx.slot = &c->slot;
             publish_done(c, c->status.last_error, c->status.raw_error);
         }
+        drain_publish(c, CELLULAR_ERR_OFFLINE);
         emit(c, CELLULAR_EVT_OFFLINE, 0, c->status.last_error);
     }
 }

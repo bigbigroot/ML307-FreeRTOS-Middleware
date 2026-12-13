@@ -5,9 +5,10 @@
 /** PC-only UART capture, virtual time and event log. */
 typedef struct
 {
+    void (*after_unlock)(void);
     bool device_locked;
     unsigned disabled_ports, restores, allowed_ports;
-    bool power, sim, locked, booting;
+    bool power, sim, booting;
     uint32_t now, batch, done, aborts, rebuilds, errors;
     int32_t tls_error;
     bool hold;
