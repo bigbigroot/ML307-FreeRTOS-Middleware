@@ -90,7 +90,7 @@ R1～R3 为配套项目资料，R4～R6 为厂商手册。本仓库列出引用�
 
 **上电等待与后台联网分离。** 每次成功受理 Start 后，首次在线或 30 s 到期只发一次 INIT_DONE，携带在线或离线结果。若首次在线，先提交在线快照，再发 INIT_DONE 与 ONLINE，应用仅在 ONLINE 触发一次状态上报。超时后继续后台连接，重连只产生新的 ONLINE。应用按 R1 PWR-002～003 检查有效订单，保留设备锁定与端口禁用。网络灯连接中快闪、在线正常闪烁、离线常亮，由面板执行显示时序。
 
-**恢复节奏。** 首次连接立即尝试。临时失败后依次等待 2、4、8、16、32、60 s，后续基准 60 s，加少量随机抖动。连续在线 60 s 才清零连续失败计数。模块重启时废弃旧会话关联，保留冻结的 URC 表。不要把一次 SIM、基站或代理故障升级为整机复位。
+**恢复节奏。** 首次连接立即尝试。临时失败后依次等待 2、4、8、16、32、60 s，后续基准 60 s，加少量随机抖动。PC 初值按设备号和时钟生成 1～250 ms 伪随机抖动。TLS、认证及配置失败按 CFG_CELLULAR_CONFIG_RETRY_MS（60000 ms）复查。启动等待从通信任务首次处理 Start 算起，跨模组复位持续计时。连续在线 60 s 才清零连续失败计数。模块重启时废弃旧会话关联，保留冻结的 URC 表。不要把一次 SIM、基站或代理故障升级为整机复位。
 
 ## 5　MQTT 会话、消息交付与取消
 
@@ -365,6 +365,7 @@ void MqttManager_Process(MqttManager_t *mqtt, uint32_t now_ms);
 | CFG_CELLULAR_TASK_PRIORITY | 3 | FreeRTOS 任务优先级 |
 | CFG_CELLULAR_TASK_STACK_WORDS | 512 | 个 StackType_t，按每元素 4 B 估算 |
 | CFG_NET_INIT_TIMEOUT_MS | 30000 | ms，R3 §8.1.3，上电初始化等待上限 |
+| CFG_CELLULAR_INIT_TIMEOUT_MS | 30000 | ms，启动等待上限 |
 | CFG_CELLULAR_REG_WAIT_MS | 2000 | ms，注册中查询周期 |
 | CFG_CELLULAR_REG_CHECK_MS | 60000 | ms，已注册时核对周期 |
 | CFG_CELLULAR_CSQ_MS | 30000 | ms，信号查询周期 |
