@@ -1,4 +1,4 @@
-# 电动自行车十端口充电桩 · ML307 通信中间件详细设计
+# ML307 MQTT 通信中间件详细设计
 
 **V0.1 · 设计评审稿 · 2026-12-13**　适用 HC32L196、FreeRTOS、ML307 系列。覆盖 Q1～Q65，含 Q16.1～Q16.5。
 
@@ -157,25 +157,50 @@ QoS 1 可能重复。应用须防止重复启停或重复扣费。旧协议缺�
 
 typedef enum {
     CELLULAR_OK = 0,
-    CELLULAR_ERR_INVALID_PARAM, CELLULAR_ERR_NOT_INITIALIZED,
-    CELLULAR_ERR_BUSY, CELLULAR_ERR_NO_RESOURCE, CELLULAR_ERR_OFFLINE,
-    CELLULAR_ERR_UART, CELLULAR_ERR_RX_OVERFLOW,
-    CELLULAR_ERR_AT_TIMEOUT, CELLULAR_ERR_AT_RESPONSE,
-    CELLULAR_ERR_SIM, CELLULAR_ERR_NETWORK,
-    CELLULAR_ERR_MQTT_CONNECT, CELLULAR_ERR_MQTT_AUTH,
-    CELLULAR_ERR_MQTT_SUBSCRIBE, CELLULAR_ERR_MQTT_PUBLISH,
-    CELLULAR_ERR_DELIVERY_UNKNOWN, CELLULAR_ERR_CANCELLED,
+    CELLULAR_ERR_INVALID_PARAM,
+    CELLULAR_ERR_NOT_INITIALIZED,
+    CELLULAR_ERR_BUSY,
+    CELLULAR_ERR_NO_RESOURCE, 
+    CELLULAR_ERR_OFFLINE,
+    CELLULAR_ERR_UART,
+    CELLULAR_ERR_RX_OVERFLOW,
+    CELLULAR_ERR_AT_TIMEOUT,
+    CELLULAR_ERR_AT_RESPONSE,
+    CELLULAR_ERR_SIM,
+    CELLULAR_ERR_NETWORK,
+    CELLULAR_ERR_MQTT_CONNECT,
+    CELLULAR_ERR_MQTT_AUTH,
+    CELLULAR_ERR_MQTT_SUBSCRIBE,
+    CELLULAR_ERR_MQTT_PUBLISH,
+    CELLULAR_ERR_DELIVERY_UNKNOWN,
+    CELLULAR_ERR_CANCELLED,
     CELLULAR_ERR_NOT_FOUND
 } CellularError_t;
 
 typedef enum {
-    CELL_OFF, CELL_BOOT, CELL_SIM, CELL_REGISTER, CELL_DATA_READY,
-    CELL_CONNECT, CELL_SUBSCRIBE, CELL_ONLINE, CELL_BACKOFF, CELL_STOPPING
+    CELL_OFF,
+    CELL_BOOT,
+    CELL_SIM,
+    CELL_REGISTER,
+    CELL_DATA_READY,
+    CELL_CONNECT, 
+    CELL_SUBSCRIBE, 
+    CELL_ONLINE, 
+    CELL_BACKOFF, 
+    CELL_STOPPING
 } CellularState_t;
 
-typedef enum { CELL_HIGH, CELL_NORMAL, CELL_LOW } CellularPriority_t;
+typedef enum { 
+    CELL_HIGH, 
+    CELL_NORMAL, 
+    CELL_LOW 
+} CellularPriority_t;
+
 typedef enum {
-    CELL_NONE, CELL_ACCEPTED, CELL_MODEM_ACCEPTED, CELL_BROKER_ACKED
+    CELL_NONE, 
+    CELL_ACCEPTED, 
+    CELL_MODEM_ACCEPTED, 
+    CELL_BROKER_ACKED
 } CellularDelivery_t;
 
 typedef struct {
@@ -184,14 +209,23 @@ typedef struct {
     bool clean_session, tls_enabled;
 } MqttConfig_t;
 
+
+typedef enum {
+    CELL_NONE, 
+    CELL_ACCEPTED, 
+    CELL_MODEM_ACCEPTED, 
+    CELL_BROKER_ACKED
+} CellularNetworkStatus_t;
+
+
 typedef struct {
     CellularState_t state;
     CellularError_t last_error;
     int32_t raw_error;
-    bool sim_ready, network_registered, mqtt_connected, subscribed;
+    CellularNetworkStatus_t network_status;
     uint8_t signal_quality;
     uint32_t reconnect_count, modem_reset_count, last_online_tick;
-} CellularStatusSnapshot_t;
+} CellularStatus_t;
 
 typedef struct {
     uint32_t uart_rx_bytes, uart_tx_bytes, rx_overflow_count, rx_peak_usage;
@@ -201,9 +235,14 @@ typedef struct {
 } CellularStatistics_t;
 
 typedef enum {
-    CELLULAR_EVT_INIT_DONE, CELLULAR_EVT_ONLINE, CELLULAR_EVT_OFFLINE,
-    CELLULAR_EVT_MESSAGE, CELLULAR_EVT_PUBLISH_DONE,
-    CELLULAR_EVT_MODEM_RESET, CELLULAR_EVT_ERROR, CELLULAR_EVT_STOPPED
+    CELLULAR_EVT_INIT_DONE, 
+    CELLULAR_EVT_ONLINE, 
+    CELLULAR_EVT_OFFLINE,
+    CELLULAR_EVT_MESSAGE, 
+    CELLULAR_EVT_PUBLISH_DONE,
+    CELLULAR_EVT_MODEM_RESET, 
+    CELLULAR_EVT_ERROR, 
+    CELLULAR_EVT_STOPPED
 } CellularEventType_t;
 
 typedef struct {
@@ -228,7 +267,7 @@ CellularError_t Cellular_Publish(const char *topic, const uint8_t *payload,
                                  uint16_t length, uint8_t qos,
                                  CellularPriority_t priority, uint32_t request_id);
 CellularError_t Cellular_Cancel(uint32_t request_id);
-CellularError_t Cellular_GetStatus(CellularStatusSnapshot_t *out);
+CellularError_t Cellular_GetStatus(CellularStatus_t *out);
 CellularError_t Cellular_GetStatistics(CellularStatistics_t *out);
 ```
 
@@ -250,11 +289,13 @@ CellularError_t Cellular_GetStatistics(CellularStatistics_t *out);
 
 ```c
 typedef enum {
-    AT_TRANSPORT_OK, AT_TRANSPORT_BUSY, AT_TRANSPORT_ERROR
+    AT_TRANSPORT_OK, 
+    AT_TRANSPORT_BUSY, 
+    AT_TRANSPORT_ERROR
 } AtTransportStatus_t;
 
 typedef struct {
-    AtTransportStatus_t (*write)(const uint8_t *data, uint16_t length);
+    uint16_t (*write)(const uint8_t *data, uint16_t length);
     AtTransportStatus_t (*abort_tx)(void);
     uint16_t (*read)(uint8_t *dst, uint16_t capacity);
     uint16_t (*available)(void);
