@@ -46,7 +46,13 @@ void record(const CellularEvent_t *event, void *context)
 {
     Fake_t *f = context;
     assert(!f->locked && f->count < sizeof f->events / sizeof f->events[0]);
-    if (event->type == CELLULAR_EVT_ONLINE)
+    if (event->type == CELLULAR_EVT_INIT_DONE && event->result != CELLULAR_ERR_CANCELLED)
+    {
+        ++f->restores;
+        f->allowed_ports = f->device_locked ? 0 : (0x3ffU & ~f->disabled_ports);
+    }
+    if (event->type == CELLULAR_EVT_ONLINE ||
+        (event->type == CELLULAR_EVT_INIT_DONE && event->result == CELLULAR_OK))
     {
         CellularStatus_t status;
         assert(cellular_get_status(&status) == CELLULAR_OK && status.state == CELL_ONLINE);

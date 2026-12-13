@@ -91,6 +91,11 @@ void test_publish(void)
     fake_feed("+MQTTURC: \"puback\",0,18798,0\r\nOK\r\n");
     cellular_process();
     fake_modem_accept();
+    fake_feed("+MQTTURC: \"publish\",0,2,\"/v1/device/dev/rx\",3,3,000D0A\r\n");
+    cellular_process();
+    assert(fake.count == 1 && fake.events[0].type == CELLULAR_EVT_MESSAGE);
+    assert(fake.events[0].length == 3 && !memcmp(fake.events[0].payload, "\0\r\n", 3));
+    fake.count = 0;
     fake_feed("+MQTTURC: \"puback\",0,35270,0\r\n+MQTTURC: \"puback\",1,18798,0\r\n");
     cellular_process();
     assert(!fake.count);

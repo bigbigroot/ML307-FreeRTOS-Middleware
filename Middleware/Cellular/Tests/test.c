@@ -10,6 +10,8 @@ void test_at(void);
 void test_rx(void);
 /** Validate V05, V11 and V12. */
 void test_recovery(void);
+/** Check bounded startup and recovery. */
+void test_lifecycle(void);
 
 /** Exercise two start/sync/stop cycles. @return Zero when assertions hold. */
 int main(void)
@@ -52,6 +54,7 @@ int main(void)
     test_access_faults();
     test_rx();
     test_session();
+    test_lifecycle();
     fake.now = 0xfffffff0U;
     assert(cellular_start(4) == CELLULAR_OK);
     cellular_process();
