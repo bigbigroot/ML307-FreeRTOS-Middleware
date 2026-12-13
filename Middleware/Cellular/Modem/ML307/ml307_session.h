@@ -13,6 +13,22 @@ typedef struct
     int32_t reason;
 } Ml307Session_t;
 
+/** Independent notification classes after active transaction matching. */
+typedef enum
+{
+    ML307_NOTICE_UNKNOWN, ML307_NOTICE_HANDLED, ML307_NOTICE_MESSAGE,
+    ML307_NOTICE_DROP, ML307_NOTICE_DISCONNECT
+} Ml307Notice_t;
+
+/** MQTT registration prefix for the worker's single dispatch node. */
+#define ML307_MQTT_PREFIX "+MQTTURC:"
+
+/** Classify borrowed line and save disconnect cause in session if active.
+ * @return Notification class after considering an early connection grant. */
+Ml307Notice_t ml307_notice(Ml307Session_t *session, const char *line, bool early_grant);
+/** Check cfg against modem and command storage limits. @return True if representable. */
+bool ml307_config_fits(const MqttConfig_t *cfg);
+
 /** Configure session on idle at using borrowed cfg and topic at now.
  * @return False when formatting would truncate a command. */
 bool ml307_session_schedule(Ml307Session_t *session, AtEngine_t *at, const MqttConfig_t *cfg,

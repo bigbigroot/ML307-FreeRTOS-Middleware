@@ -78,6 +78,15 @@ void test_session(void)
     cellular_process();
     assert(fake.count == 1 && fake.events[0].result == CELLULAR_ERR_MQTT_SUBSCRIBE);
     stop();
+    subscribe(25);
+    fake_feed("+MQTTURC: \"suback\",0,35270,1\r\n"
+              "+MQTTURC: \"publish\",0,2,\"/v1/device/dev/rx\",3,3,000D0A\r\n");
+    cellular_process();
+    assert(fake.count == 3 && fake.events[0].type == CELLULAR_EVT_INIT_DONE);
+    assert(fake.events[1].type == CELLULAR_EVT_ONLINE);
+    assert(fake.events[2].type == CELLULAR_EVT_MESSAGE && fake.events[2].length == 3);
+    assert(!memcmp(fake.events[2].payload, "\0\r\n", 3));
+    stop();
     fake_online(21);
     stop();
 }

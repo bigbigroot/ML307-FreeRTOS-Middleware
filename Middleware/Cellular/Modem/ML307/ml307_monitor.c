@@ -43,18 +43,12 @@ static bool registration_info(const char *line, void *context)
 static bool signal_info(const char *line, void *context)
 {
     Ml307Monitor_t *monitor = context;
-    if (strncmp(line, "+CSQ: ", 6))
+    uint8_t signal;
+    if (!ml307_csq(line, &signal))
     {
         return false;
     }
-    line += 6;
-    int value = ml307_field(&line, ',');
-    int ber = ml307_field(&line, 0);
-    if (value < 0 || (value > 31 && value != 99) || ber < 0 || ber > 99)
-    {
-        return false;
-    }
-    monitor->value = value;
+    monitor->value = signal;
     return true;
 }
 

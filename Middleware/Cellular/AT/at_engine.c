@@ -14,6 +14,10 @@ static bool response(AtEngine_t *at)
     if (!strcmp(line, "ERROR") || !strncmp(line, "+CME ERROR:", 11) ||
         !strncmp(line, "+CMS ERROR:", 11))
     {
+        if (at->error_code)
+        {
+            at->raw_error = at->error_code(line);
+        }
         at->result = AT_FAILURE;
         return true;
     }
@@ -157,6 +161,8 @@ bool at_begin(AtEngine_t *at, const AtDescriptor_t *d, void *context, uint32_t n
     at->descriptor = d;
     at->context = context;
     at->since = now;
+    at->deadline_bytes = 0;
+    at->raw_error = 0;
     at->result = AT_WAITING;
     at->await_prompt = at->prompt_space = false;
     at->sent = at->info_seen = at->ok = at->async_seen = at->timing_async = false;
@@ -198,6 +204,7 @@ AtResult_t at_poll(AtEngine_t *at, uint32_t now)
 void at_reset(AtEngine_t *at)
 {
     at->descriptor = NULL;
+    at->deadline_bytes = 0;
     at->used = 0;
     at->await_prompt = at->prompt_space = false;
     at->streaming = false;

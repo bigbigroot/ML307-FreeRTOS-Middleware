@@ -104,9 +104,48 @@ void test_publish(void)
     assert(fake.count == 1 && fake.events[0].request_id == 43);
     assert(fake.events[0].stage == CELL_BROKER_ACKED && fake.events[0].result == CELLULAR_OK);
     fake.count = 0;
+    assert(cellular_publish(TOPIC, bytes, 1, 1, CELL_HIGH, 52) == CELLULAR_OK);
+    fake_exchange("AT+MQTTPUB=0,\"" TOPIC "\",1,0,0,2\r", "+CME ERROR: 515\r\n");
+    assert(fake.count == 1 && fake.events[0].request_id == 52);
+    assert(fake.events[0].result == CELLULAR_ERR_MQTT_PUBLISH && fake.events[0].raw_error == 515);
+    CellularStatus_t status;
+    assert(cellular_get_status(&status) == CELLULAR_OK && status.raw_error == 515);
+    fake.count = 0;
+    vector(257, 1, 51);
+    fake_modem_accept();
+    fake.now += 20000;
+    for (unsigned i = 0; i < 64; ++i)
+    {
+        fake_feed("+X\r\n");
+    }
+    fake_feed("+MQTTURC: \"puback\",0,18798,0\r\n");
+    assert(cellular_process() == 0 && !fake.count);
+    cellular_process();
+    assert(fake.count == 1 && fake.events[0].request_id == 51);
+    assert(fake.events[0].stage == CELL_BROKER_ACKED && fake.events[0].result == CELLULAR_OK);
+    fake.count = 0;
+    vector(257, 1, 49);
+    fake_modem_accept();
+    fake_feed("+MQTTURC: \"puback\",0,18798,0\r\n+MQTTURC: \"conn\",0,1\r\n");
+    cellular_process();
+    assert(fake.count == 2 && fake.events[0].type == CELLULAR_EVT_PUBLISH_DONE);
+    assert(fake.events[0].stage == CELL_BROKER_ACKED && fake.events[0].result == CELLULAR_OK);
+    assert(fake.events[1].type == CELLULAR_EVT_OFFLINE);
+    assert(cellular_stop(99) == CELLULAR_OK);
+    fake_finish_stop();
+    fake = (Fake_t){0};
+    fake_online(50);
+    fake.count = 0;
     vector(257, 1, 44);
     fake_modem_accept();
     fake.now += 20000;
+    for (unsigned i = 0; i < 65; ++i)
+    {
+        fake_feed("+X\r\n");
+    }
+    assert(cellular_process() == 0 && !fake.count);
+    /* Acknowledgement arrived after the deadline snapshot. */
+    fake_feed("+MQTTURC: \"puback\",0,18798,0\r\n");
     cellular_process();
     failure(44, CELLULAR_ERR_DELIVERY_UNKNOWN, CELL_MODEM_ACCEPTED, 0);
 

@@ -132,7 +132,8 @@ typedef struct
 /** Receives borrowed event data and the caller-owned context. */
 typedef void (*CellularEventCallback_t)(const CellularEvent_t *event,
                                         void *context);
-/** Copy cfg and rx_topic/tx_topic once. Borrow cb and context until shutdown.
+/** Copy cfg and rx_topic/tx_topic once. The caller keeps cb and context
+ * valid for the service lifetime, including across every stop and restart.
  * @return OK, INVALID_PARAM for invalid configuration, or BUSY if initialized. */
 CellularError_t cellular_init(const MqttConfig_t *cfg, const char *rx_topic,
                               const char *tx_topic, CellularEventCallback_t cb, void *context);

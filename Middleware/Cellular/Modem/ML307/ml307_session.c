@@ -1,6 +1,7 @@
 /** @file ML307 MQTT configuration, connection and grant matching. */
 #include "ml307_session.h"
 #include "ml307_network.h"
+#include "ml307_rx.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -29,6 +30,51 @@ int ml307_field(const char **line, char delimiter)
     }
     *line = p + (delimiter != 0);
     return (int)value;
+}
+
+/** Verify ML307 field and worst-case connection command limits for cfg. @return Fits. */
+bool ml307_config_fits(const MqttConfig_t *cfg)
+{
+    size_t host = strlen(cfg->host), user = strlen(cfg->username);
+    size_t client = strlen(cfg->client_id), password = strlen(cfg->password);
+    return host <= 128 && user <= 128 && client <= 128 && password <= 256 &&
+           host + user + client + password + sizeof "AT+MQTTCONN=0,\"\",65535,\"\",\"\",\"\"\r" <=
+               CFG_CELLULAR_AT_CMD_BYTES;
+}
+
+/** Decode line for session or early_grant. @return Independent notice or handled response. */
+Ml307Notice_t ml307_notice(Ml307Session_t *session, const char *line, bool early_grant)
+{
+    const char drop[] = "+MQTTURC: \"drop\",";
+    const char conn[] = "+MQTTURC: \"conn\",";
+    const char pub[] = "+MQTTURC: \"puback\",";
+    const char sub[] = "+MQTTURC: \"suback\",";
+    if (!strncmp(line, ML307_PUBLISH, sizeof ML307_PUBLISH - 1))
+    {
+        return ML307_NOTICE_MESSAGE;
+    }
+    if (!strncmp(line, drop, sizeof drop - 1))
+    {
+        return ML307_NOTICE_DROP;
+    }
+    if (!strncmp(line, conn, sizeof conn - 1))
+    {
+        line += sizeof conn - 1;
+        if (ml307_field(&line, ',') == session->connection &&
+            (session->connected || (early_grant && !session->reason)))
+        {
+            int code = ml307_field(&line, 0);
+            if (code > 0 && code <= 255)
+            {
+                session->connected = session->subscribed = false;
+                session->reason = code;
+                return ML307_NOTICE_DISCONNECT;
+            }
+        }
+        return ML307_NOTICE_HANDLED;
+    }
+    return !strncmp(line, pub, sizeof pub - 1) || !strncmp(line, sub, sizeof sub - 1) ?
+           ML307_NOTICE_HANDLED : ML307_NOTICE_UNKNOWN;
 }
 
 /** Accept one modem-assigned mid from line for session context. @return Match. */

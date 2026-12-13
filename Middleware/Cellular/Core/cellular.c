@@ -32,7 +32,7 @@ typedef struct
     CellularStatus_t status;
     CellularStatistics_t stats;
     AtEngine_t at;
-    AtUrcNode_t registration, cme;
+    AtUrcNode_t registration;
     Ml307Network_t net;
     Ml307Session_t session;
     Ml307Rx_t rx;
@@ -40,7 +40,7 @@ typedef struct
     PublishPool_t pool;
     Ml307Publish_t tx;
     uint8_t batches_left;
-    bool init_done, started;
+    bool init_done, started, online_notified;
     uint32_t started_at, stopping_at;
     Retry_t retry;
     Ml307Monitor_t monitor;
@@ -94,10 +94,11 @@ static void mqtt_urc(const uint8_t *data, uint16_t length, void *context)
     {
         return;
     }
-    const char *line = (const char *)data;
-    const char drop[] = "+MQTTURC: \"drop\",";
-    bool lost = !strncmp(line, drop, sizeof drop - 1);
-    if (lost || !strncmp(line, ML307_PUBLISH, sizeof ML307_PUBLISH - 1))
+    (void)length;
+    bool early_grant = c->status.state == CELL_CONNECT && c->at.async_seen;
+    Ml307Notice_t notice = ml307_notice(&c->session, (const char *)data, early_grant);
+    bool lost = notice == ML307_NOTICE_DROP;
+    if (lost || notice == ML307_NOTICE_MESSAGE)
     {
         if (lost || !c->at.streaming || c->status.state != CELL_ONLINE || !c->session.subscribed)
         {
@@ -119,30 +120,16 @@ static void mqtt_urc(const uint8_t *data, uint16_t length, void *context)
         }
         return;
     }
-    const char prefix[] = "+MQTTURC: \"conn\",";
-    if (length >= sizeof prefix && !strncmp(line, prefix, sizeof prefix - 1))
+    if (notice == ML307_NOTICE_DISCONNECT)
     {
-        line += sizeof prefix - 1;
-        if (ml307_field(&line, ',') == c->session.connection &&
-            (c->session.connected || (c->status.state == CELL_CONNECT &&
-                                      c->at.async_seen && !c->session.reason)))
-        {
-            int code = ml307_field(&line, 0);
-            if (code > 0 && code <= 255)
-            {
-                c->session.connected = c->session.subscribed = false;
-                c->session.reason = code;
-                cellular_port.lock();
-                c->status.error_state = c->status.state;
-                c->status.state = CELL_BACKOFF;
-                c->status.last_error = CELLULAR_ERR_MQTT_CONNECT;
-                c->status.raw_error = code;
-                cellular_port.unlock();
-            }
-        }
+        cellular_port.lock();
+        c->status.error_state = c->status.state;
+        c->status.state = CELL_BACKOFF;
+        c->status.last_error = CELLULAR_ERR_MQTT_CONNECT;
+        c->status.raw_error = c->session.reason;
+        cellular_port.unlock();
     }
-    else if (strncmp(line, "+MQTTURC: \"puback\",", sizeof "+MQTTURC: \"puback\"," - 1) &&
-             strncmp(line, "+MQTTURC: \"suback\",", sizeof "+MQTTURC: \"suback\"," - 1))
+    else if (notice == ML307_NOTICE_UNKNOWN)
     {
         ++c->at.unknown;
     }
@@ -191,19 +178,15 @@ CellularError_t cellular_init(const MqttConfig_t *cfg, const char *rx_topic,
     if (strpbrk(c->cfg.client_id, "/+#") ||
         !device_topic(c->rx_topic, c->cfg.client_id, "/rx") ||
         !device_topic(c->tx_topic, c->cfg.client_id, "/tx") ||
-        strlen(c->cfg.host) > 128 || strlen(c->cfg.username) > 128 ||
-        strlen(c->cfg.client_id) > 128 || strlen(c->cfg.password) > 256 ||
-        strlen(c->cfg.host) + strlen(c->cfg.username) + strlen(c->cfg.client_id) +
-            strlen(c->cfg.password) + sizeof "AT+MQTTCONN=0,\"\",65535,\"\",\"\",\"\"\r" >
-            sizeof c->at.command)
+        !ml307_config_fits(&c->cfg))
     {
         return CELLULAR_ERR_INVALID_PARAM;
     }
     c->registration = (AtUrcNode_t){"+CEREG:", registration, c, NULL};
-    c->cme = (AtUrcNode_t){"+CME ERROR:", ml307_cme, &c->net, NULL};
-    c->mqtt = (AtUrcNode_t){"+MQTTURC:", mqtt_urc, c, NULL};
+    c->at.error_code = ml307_error_code;
+    c->mqtt = (AtUrcNode_t){ML307_MQTT_PREFIX, mqtt_urc, c, NULL};
     if (!at_register(&c->at, &c->mqtt) ||
-        !at_register(&c->at, &c->registration) || !at_register(&c->at, &c->cme))
+        !at_register(&c->at, &c->registration))
     {
         return CELLULAR_ERR_INVALID_PARAM;
     }
@@ -415,6 +398,81 @@ static void schedule_publish(CellularContext_t *c, uint32_t now)
 /** Initial echo-independent sync after power-up. */
 static const AtDescriptor_t sync_command = {"AT", CFG_CELLULAR_SYNC_MS, 0, NULL, NULL};
 
+/** Apply the completed non-publish result for worker c at now before delivering later URCs. */
+static void complete_command(CellularContext_t *c, AtResult_t result, uint32_t now)
+{
+    bool session_command = c->at.context == &c->session;
+    if (result == AT_SUCCESS)
+    {
+        c->wire.reset_used = false;
+    }
+    cellular_port.lock();
+    CellularError_t error = CELLULAR_OK;
+    if (c->at.context == &c->monitor)
+    {
+        ml307_monitor_result(&c->monitor, result, &c->net, &c->status);
+    }
+    else if (!session_command)
+    {
+        error = ml307_result(&c->net, result, now, &c->status);
+    }
+    else if (c->status.state == CELL_CONNECT || c->status.state == CELL_SUBSCRIBE)
+    {
+        error = ml307_session_result(&c->session, result, &c->status, now);
+    }
+    if (result == AT_FAILURE)
+    {
+        if (c->at.raw_error)
+        {
+            c->status.raw_error = c->at.raw_error;
+        }
+        ++c->stats.at_error_count;
+    }
+    cellular_port.unlock();
+    if (error != CELLULAR_OK)
+    {
+        emit(c, CELLULAR_EVT_ERROR, 0, error);
+    }
+    else if (session_command && c->status.state == CELL_ONLINE)
+    {
+        c->monitor = (Ml307Monitor_t){.mqtt = now, .registration = now, .signal = now};
+        if (!c->init_done)
+        {
+            c->init_done = true;
+            emit(c, CELLULAR_EVT_INIT_DONE, c->start_id, CELLULAR_OK);
+        }
+        c->online_notified = true;
+        emit(c, CELLULAR_EVT_ONLINE, 0, CELLULAR_OK);
+    }
+}
+
+/** Settle complete wire results before a later line can change session state. */
+static void feed_lines(CellularContext_t *c, const uint8_t *bytes, uint16_t n)
+{
+    AtEngine_t *at = &c->at;
+    while (n && !at->damaged)
+    {
+        const uint8_t *end = memchr(bytes, '\n', n);
+        uint16_t count = end ? (uint16_t)(end - bytes + 1) : n;
+        at_feed(at, bytes, count);
+        bytes += count;
+        n -= count;
+        if (at->descriptor && at->result == AT_SUCCESS && at->context == &c->session &&
+            c->status.state == CELL_SUBSCRIBE && wire_idle(&c->wire, cellular_port.uart))
+        {
+            uint32_t now = cellular_port.clock->get_time_ms();
+            complete_command(c, at_poll(at, now), now);
+        }
+        else if (at->descriptor && at->result == AT_SUCCESS && c->tx.slot &&
+            c->status.state == CELL_ONLINE && c->session.connection == c->tx.connection &&
+            wire_idle(&c->wire, cellular_port.uart))
+        {
+            at_poll(at, cellular_port.clock->get_time_ms());
+            publish_done(c, CELLULAR_OK, 0);
+        }
+    }
+}
+
 /** Write c's pending command, then process a bounded UART batch before checking time.
  * @return The transaction outcome or waiting/idle. */
 static AtResult_t pump_at(CellularContext_t *c)
@@ -439,10 +497,25 @@ static AtResult_t pump_at(CellularContext_t *c)
             cellular_port.unlock();
         }
     }
-    while (c->batches_left)
+    const AtDescriptor_t *d = at->descriptor;
+    uint32_t entered = cellular_port.clock->get_time_ms();
+    uint32_t duration = d ? (at->timing_async ? d->async_ms : d->response_ms) : 0;
+    bool expired = d && entered - at->since >= duration;
+    if (expired && !at->deadline_bytes)
+    {
+        /* Freeze the boundary once. Later arrivals cannot postpone this timeout. */
+        at->deadline_bytes = cellular_port.uart->available();
+    }
+    while (c->batches_left && (!expired || at->deadline_bytes))
     {
         uint8_t bytes[64];
-        uint16_t n = cellular_port.uart->read(bytes, sizeof bytes);
+        uint16_t limit = at->deadline_bytes;
+        uint16_t capacity = limit && limit < sizeof bytes ? limit : sizeof bytes;
+        uint16_t n = cellular_port.uart->read(bytes, capacity);
+        if (limit)
+        {
+            at->deadline_bytes = n ? (uint16_t)(limit - n) : 0;
+        }
         w->errors |= cellular_port.uart->take_errors();
         if (!n)
         {
@@ -451,12 +524,16 @@ static AtResult_t pump_at(CellularContext_t *c)
         --c->batches_left;
         if (!w->errors && !at->damaged)
         {
-            at_feed(at, bytes, n);
+            feed_lines(c, bytes, n);
         }
         cellular_port.lock();
         c->stats.uart_rx_bytes += n;
         c->stats.unknown_urc_count = at->unknown;
         cellular_port.unlock();
+        if (limit && !at->deadline_bytes)
+        {
+            break;
+        }
     }
     if (w->errors || at->damaged)
     {
@@ -473,6 +550,17 @@ static AtResult_t pump_at(CellularContext_t *c)
         }
         return AT_TIMEOUT;
     }
+    if (at->descriptor && at->result == AT_WAITING)
+    {
+        if (!expired && now - at->since >= duration && !c->batches_left)
+        {
+            at->deadline_bytes = cellular_port.uart->available();
+        }
+        if (at->deadline_bytes)
+        {
+            return AT_WAITING;
+        }
+    }
     return at_poll(at, now);
 }
 
@@ -480,19 +568,7 @@ static AtResult_t pump_at(CellularContext_t *c)
 static bool probe_info(const char *line, void *context)
 {
     (void)context;
-    if (strncmp(line, "+CSQ: ", 6))
-    {
-        return false;
-    }
-    line += 6;
-    size_t n = strspn(line, "0123456789");
-    if (!n || n > 2 || line[n] != ',')
-    {
-        return false;
-    }
-    line += n + 1;
-    n = strspn(line, "0123456789");
-    return n && n <= 2 && !line[n];
+    return ml307_csq(line, NULL);
 }
 
 /** Bound cancellation for c, reporting isolation only once. @return Driver outcome. */
@@ -579,7 +655,8 @@ static void process_publish(CellularContext_t *c, AtResult_t result, uint32_t no
                      (int32_t)c->wire.errors);
         return;
     }
-    publish_done(c, result == AT_SUCCESS ? CELLULAR_OK : CELLULAR_ERR_MQTT_PUBLISH, 0);
+    publish_done(c, result == AT_SUCCESS ? CELLULAR_OK : CELLULAR_ERR_MQTT_PUBLISH,
+                 c->at.raw_error);
 }
 
 /** Recover c after uncertain framing. Preserve registered handlers across restart. */
@@ -674,7 +751,7 @@ static void process_stop(CellularContext_t *c, uint32_t start, uint32_t stop)
         if (c->tx.slot && c->tx.offset == c->tx.slot->length)
         {
             AtResult_t result = pump_at(c);
-            if (result != AT_WAITING || c->status.state != CELL_ONLINE)
+            if (c->tx.slot && (result != AT_WAITING || c->status.state != CELL_ONLINE))
             {
                 process_publish(c, result, now);
             }
@@ -735,7 +812,7 @@ static void process_stop(CellularContext_t *c, uint32_t start, uint32_t stop)
     c->wire.probing = c->wire.recovering = c->wire.reset_due = c->wire.reset_used = false;
     cellular_port.modem->set_power(false);
     cellular_port.modem->set_sim_power(false);
-    c->started = c->init_done = false;
+    c->started = c->init_done = c->online_notified = false;
     c->session = (Ml307Session_t){0};
     cellular_port.lock();
     c->start_id = c->stop_id = 0;
@@ -869,7 +946,6 @@ static void process_requests(CellularContext_t *c)
         ml307_monitor_schedule(&c->monitor, c->session.connection, &c->at, now);
     }
     CellularState_t previous = c->status.state;
-    bool session_command = c->at.context == &c->session;
     AtResult_t result = pump_at(c);
     if (c->tx.slot)
     {
@@ -877,43 +953,7 @@ static void process_requests(CellularContext_t *c)
     }
     else if (result == AT_SUCCESS || result == AT_FAILURE)
     {
-        if (result == AT_SUCCESS)
-        {
-            c->wire.reset_used = false;
-        }
-        cellular_port.lock();
-        CellularError_t error = CELLULAR_OK;
-        if (c->at.context == &c->monitor)
-        {
-            ml307_monitor_result(&c->monitor, result, &c->net, &c->status);
-        }
-        else if (!session_command)
-        {
-            error = ml307_result(&c->net, result, now, &c->status);
-        }
-        else if (c->status.state == CELL_CONNECT || c->status.state == CELL_SUBSCRIBE)
-        {
-            error = ml307_session_result(&c->session, result, &c->status, now);
-        }
-        if (result == AT_FAILURE)
-        {
-            ++c->stats.at_error_count;
-        }
-        cellular_port.unlock();
-        if (error != CELLULAR_OK)
-        {
-            emit(c, CELLULAR_EVT_ERROR, 0, error);
-        }
-        else if (session_command && c->status.state == CELL_ONLINE)
-        {
-            c->monitor = (Ml307Monitor_t){.mqtt = now, .registration = now, .signal = now};
-            if (!c->init_done)
-            {
-                c->init_done = true;
-                emit(c, CELLULAR_EVT_INIT_DONE, start, CELLULAR_OK);
-            }
-            emit(c, CELLULAR_EVT_ONLINE, 0, CELLULAR_OK);
-        }
+        complete_command(c, result, now);
     }
     else if (result == AT_TIMEOUT || result == AT_FAULT)
     {
@@ -923,8 +963,9 @@ static void process_requests(CellularContext_t *c)
     {
         retry_arm(&c->retry, now, c->status.last_error, c->cfg.client_id);
     }
-    if (previous == CELL_ONLINE && c->status.state != CELL_ONLINE)
+    if (c->online_notified && c->status.state != CELL_ONLINE)
     {
+        c->online_notified = false;
         c->session.connected = c->session.subscribed = false;
         if (c->tx.slot)
         {

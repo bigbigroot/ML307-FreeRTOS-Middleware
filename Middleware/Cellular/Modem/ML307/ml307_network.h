@@ -29,8 +29,10 @@ typedef struct
     uint32_t since, delay;
 } Ml307Network_t;
 
-/** Capture a CME error from a borrowed line of length bytes for network context. */
-void ml307_cme(const uint8_t *line, uint16_t length, void *context);
+/** Validate line and optionally store signal. @return True for a valid CSQ response. */
+bool ml307_csq(const char *line, uint8_t *signal);
+/** Decode a borrowed terminal line. @return Vendor cause or zero for plain ERROR. */
+int32_t ml307_error_code(const char *line);
 /** Schedule net's next command on idle at at time now. */
 void ml307_schedule(Ml307Network_t *net, AtEngine_t *at, uint32_t now);
 /** Apply result for net at time now and update locked status. @return Diagnostic or OK. */

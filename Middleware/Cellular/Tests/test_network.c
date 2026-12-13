@@ -71,7 +71,11 @@ void test_network(void)
 void test_access_faults(void)
 {
     boot(13);
-    fake_exchange("AT+CPIN?\r", "+CME ERROR: SIM not inserted\r\n");
+    fake_exchange("AT+CPIN?\r", "+CGPADDR: 1,\"10.1.2.3\"\r\nOK\r\n");
+    cellular_process();
+    assert(!fake.count && !fake.length);
+    fake_feed("+CME ERROR: SIM not inserted\r\n");
+    cellular_process();
     assert(fake.count == 1 && fake.events[0].result == CELLULAR_ERR_SIM);
     assert(fake.events[0].raw_error == 10);
     fake.now += 29999;

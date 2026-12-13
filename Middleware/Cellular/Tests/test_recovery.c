@@ -84,6 +84,10 @@ void test_recovery(void)
     cellular_process();
     cellular_process();
     assert(fake.length == 10);
+    fake_feed("+CSQ: 88,0\r\nOK\r\n");
+    cellular_process();
+    cellular_process();
+    assert(fake.length == 10);
     fake_feed("+CSQ: 1,99\r\nOK\r\n");
     cellular_process();
     cellular_process();

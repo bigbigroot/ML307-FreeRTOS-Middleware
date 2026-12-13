@@ -69,14 +69,15 @@ static int sim_reason(const char *text)
     return *text ? -1 : code;
 }
 
-/** Save a CME failure line of length bytes for the pending network context. */
-void ml307_cme(const uint8_t *line, uint16_t length, void *context)
+/** Decode a matched failure line. @return Vendor cause, or zero for an unqualified error. */
+int32_t ml307_error_code(const char *line)
 {
-    Ml307Network_t *net = context;
-    if (length > 12 && line[11] == ' ')
+    if (strncmp(line, "+CME ERROR:", 11) && strncmp(line, "+CMS ERROR:", 11))
     {
-        net->reason = sim_reason((const char *)line + 12);
+        return 0;
     }
+    line += 11;
+    return sim_reason(line + strspn(line, " "));
 }
 
 /** Check quoted IPv4 address p. @return True for a complete, assigned address. */
@@ -96,6 +97,31 @@ static bool address(const char *p)
         }
     }
     return !*p || *p == ',';
+}
+
+/** Check the entire CSQ line. @return True and optionally store signal for valid RSSI/BER. */
+bool ml307_csq(const char *line, uint8_t *signal)
+{
+    if (strncmp(line, "+CSQ: ", 6))
+    {
+        return false;
+    }
+    const char *p = line + 6;
+    int rssi = number(&p, 99);
+    if (rssi < 0 || (rssi > 31 && rssi != 99) || *p++ != ',')
+    {
+        return false;
+    }
+    int ber = number(&p, 99);
+    if (ber < 0 || (ber > 7 && ber != 99) || *p)
+    {
+        return false;
+    }
+    if (signal)
+    {
+        *signal = (uint8_t)rssi;
+    }
+    return true;
 }
 
 /** Parse a response line into worker context. @return True for an expected info line. */
@@ -137,16 +163,13 @@ static bool info(const char *line, void *context)
         }
         return true;
     }
-    if (net->step == NET_SIGNAL && !strncmp(line, "+CSQ: ", 6))
+    if (net->step == NET_SIGNAL)
     {
-        const char *p = line + 6;
-        int rssi = number(&p, 99);
-        if (rssi < 0 || (rssi > 31 && rssi != 99) || *p++ != ',' || number(&p, 99) < 0 || *p)
-        {
-            return false;
-        }
-        net->signal = (uint8_t)rssi;
-        return true;
+        return ml307_csq(line, &net->signal);
+    }
+    if (net->step != NET_APN && net->step != NET_ACTIVE && net->step != NET_ADDRESS)
+    {
+        return false;
     }
     const char *prefix = net->step == NET_APN ? "+CGDCONT: " :
                          net->step == NET_ACTIVE ? "+CGACT: " : "+CGPADDR: ";

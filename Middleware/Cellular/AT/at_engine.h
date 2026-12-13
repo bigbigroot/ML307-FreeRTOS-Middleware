@@ -47,6 +47,9 @@ typedef struct AtEngine
     bool (*begin_body)(const char *header, void *owner);
     void (*body_byte)(uint8_t byte, void *owner);
     void *owner;
+    /** Optional adapter decoder for a matched extended error, scoped to one transaction. */
+    int32_t (*error_code)(const char *line);
+    int32_t raw_error;
     bool streaming;
     uint16_t used;
     char line[CFG_CELLULAR_AT_LINE_BYTES];
@@ -54,6 +57,7 @@ typedef struct AtEngine
     const AtDescriptor_t *descriptor;
     void *context;
     uint32_t since;
+    uint16_t deadline_bytes; /**< Unread part of the fixed RX snapshot at expiry. */
     bool await_prompt, prompt_space;
     bool sent, info_seen, ok, async_seen, timing_async;
     AtResult_t result;
