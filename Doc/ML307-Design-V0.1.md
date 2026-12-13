@@ -149,7 +149,7 @@ QoS 1 可能重复。应用须防止重复启停或重复扣费。旧协议缺�
 
 ## 6　C 接口契约
 
-以下为可合并检查的 C11 声明。Start 和 Stop 也带请求 ID，便于统一关联完成事件。前缀、具体字段布局和下列补充错误码为本稿建议。
+以下为可合并检查的 C11 声明。Start 和 Stop 也带请求 ID，便于统一关联完成事件。公共函数使用小写 cellular_ 前缀和下划线分词，类型沿用 Cellular…_t。已实现接口见 [cellular.h](../Middleware/Cellular/Include/cellular.h)。
 
 ```c
 #include <stdint.h>
@@ -210,11 +210,11 @@ typedef struct {
 } MqttConfig_t;
 
 
-typedef enum {
-    CELL_NONE, 
-    CELL_ACCEPTED, 
-    CELL_MODEM_ACCEPTED, 
-    CELL_BROKER_ACKED
+typedef enum
+{
+    CELL_NETWORK_UNKNOWN,
+    CELL_NETWORK_REGISTERED,
+    CELL_NETWORK_DATA_READY
 } CellularNetworkStatus_t;
 
 
@@ -258,17 +258,17 @@ typedef struct {
 
 typedef void (*CellularEventCallback_t)(const CellularEvent_t *event,
                                         void *context);
-CellularError_t Cellular_Init(const MqttConfig_t *cfg, const char *rx_topic,
+CellularError_t cellular_init(const MqttConfig_t *cfg, const char *rx_topic,
                               const char *tx_topic, CellularEventCallback_t cb,
                               void *context);
-CellularError_t Cellular_Start(uint32_t request_id);
-CellularError_t Cellular_Stop(uint32_t request_id);
-CellularError_t Cellular_Publish(const char *topic, const uint8_t *payload,
+CellularError_t cellular_start(uint32_t request_id);
+CellularError_t cellular_stop(uint32_t request_id);
+CellularError_t cellular_publish(const char *topic, const uint8_t *payload,
                                  uint16_t length, uint8_t qos,
                                  CellularPriority_t priority, uint32_t request_id);
-CellularError_t Cellular_Cancel(uint32_t request_id);
-CellularError_t Cellular_GetStatus(CellularStatus_t *out);
-CellularError_t Cellular_GetStatistics(CellularStatistics_t *out);
+CellularError_t cellular_cancel(uint32_t request_id);
+CellularError_t cellular_get_status(CellularStatus_t *out);
+CellularError_t cellular_get_statistics(CellularStatistics_t *out);
 ```
 
 | 接口或事件 | 调用契约 |
@@ -295,7 +295,7 @@ typedef enum {
 } AtTransportStatus_t;
 
 typedef struct {
-    uint16_t (*write)(const uint8_t *data, uint16_t length);
+    AtTransportStatus_t (*write)(const uint8_t *data, uint16_t length, uint32_t batch);
     AtTransportStatus_t (*abort_tx)(void);
     uint16_t (*read)(uint8_t *dst, uint16_t capacity);
     uint16_t (*available)(void);
