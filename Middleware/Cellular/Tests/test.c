@@ -66,5 +66,7 @@ int main(void)
     cellular_process();
     fake = (Fake_t){0};
     test_recovery();
+    fake = (Fake_t){0};
+    test_publish();
     return 0;
 }

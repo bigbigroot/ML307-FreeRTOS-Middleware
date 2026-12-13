@@ -49,6 +49,7 @@ typedef struct AtEngine
     const AtDescriptor_t *descriptor;
     void *context;
     uint32_t since;
+    bool await_prompt, prompt_space;
     bool sent, info_seen, ok, async_seen, timing_async;
     AtResult_t result;
     char command[CFG_CELLULAR_AT_CMD_BYTES];

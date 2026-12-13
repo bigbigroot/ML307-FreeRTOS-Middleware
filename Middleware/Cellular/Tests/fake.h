@@ -33,4 +33,8 @@ void test_access_faults(void);
 void test_session(void);
 /** Start request id and reach online with connection zero. */
 void fake_online(uint32_t id);
+/** Verify publication admission, transport and delivery. */
+void test_publish(void);
+/** Feed a module response for connection zero with packet id 18798. */
+void fake_modem_accept(void);
 #endif

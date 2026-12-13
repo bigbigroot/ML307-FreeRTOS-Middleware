@@ -69,6 +69,20 @@ void at_feed(AtEngine_t *at, const uint8_t *data, uint16_t length)
     while (length--)
     {
         uint8_t ch = *data++;
+        if (at->prompt_space)
+        {
+            at->prompt_space = false;
+            if (ch == ' ')
+            {
+                continue;
+            }
+        }
+        if (at->await_prompt && at->sent && !at->used && !at->cr && ch == '>')
+        {
+            at->await_prompt = false;
+            at->prompt_space = true;
+            continue;
+        }
         if (at->cr && ch == '\n')
         {
             if (!at->discard && at->used)
@@ -134,6 +148,7 @@ bool at_begin(AtEngine_t *at, const AtDescriptor_t *d, void *context, uint32_t n
     at->context = context;
     at->since = now;
     at->result = AT_WAITING;
+    at->await_prompt = at->prompt_space = false;
     at->sent = at->info_seen = at->ok = at->async_seen = at->timing_async = false;
     return true;
 }
@@ -174,5 +189,6 @@ void at_reset(AtEngine_t *at)
 {
     at->descriptor = NULL;
     at->used = 0;
+    at->await_prompt = at->prompt_space = false;
     at->damaged = at->cr = at->discard = at->sent = false;
 }

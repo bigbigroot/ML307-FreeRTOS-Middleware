@@ -4,6 +4,7 @@
 #include "../Modem/ML307/ml307_network.h"
 #include "../Modem/ML307/ml307_session.h"
 #include "at_wire.h"
+#include "../Modem/ML307/ml307_publish.h"
 #include <string.h>
 
 #ifndef CFG_CELLULAR_SYNC_MS
@@ -27,6 +28,8 @@ typedef struct
     Ml307Network_t net;
     Ml307Session_t session;
     AtUrcNode_t mqtt;
+    PublishSlot_t slot;
+    Ml307Publish_t tx;
     bool init_done;
 } CellularContext_t;
 
@@ -88,7 +91,8 @@ static void mqtt_urc(const uint8_t *data, uint16_t length, void *context)
             }
         }
     }
-    else if (strncmp(line, "+MQTTURC: \"suback\",", sizeof "+MQTTURC: \"suback\"," - 1))
+    else if (strncmp(line, "+MQTTURC: \"puback\",", sizeof "+MQTTURC: \"puback\"," - 1) &&
+             strncmp(line, "+MQTTURC: \"suback\",", sizeof "+MQTTURC: \"suback\"," - 1))
     {
         ++c->at.unknown;
     }
@@ -190,6 +194,41 @@ CellularError_t cellular_stop(uint32_t request_id)
     return request(&service, request_id, true);
 }
 
+/** Validate and copy caller inputs as documented by cellular.h. @return Admission result. */
+CellularError_t cellular_publish(const char *topic, const uint8_t *payload, uint16_t length,
+                                 uint8_t qos, CellularPriority_t priority, uint32_t request_id)
+{
+    CellularContext_t *c = &service;
+    if (!c->cb)
+    {
+        return CELLULAR_ERR_NOT_INITIALIZED;
+    }
+    if (!request_id || !topic || strcmp(topic, c->tx_topic) || !payload || !length ||
+        length > 257U || qos > 1U || (unsigned)priority > CELL_LOW)
+    {
+        return CELLULAR_ERR_INVALID_PARAM;
+    }
+    cellular_port.lock();
+    if (c->status.state != CELL_ONLINE || c->stop_id)
+    {
+        cellular_port.unlock();
+        return CELLULAR_ERR_OFFLINE;
+    }
+    if (c->slot.id)
+    {
+        cellular_port.unlock();
+        return CELLULAR_ERR_NO_RESOURCE;
+    }
+    c->slot.id = request_id;
+    c->slot.length = length;
+    c->slot.qos = qos;
+    memcpy(c->slot.bytes, payload, length);
+    c->stats.tx_pool_peak_usage = 1;
+    cellular_port.unlock();
+    cellular_port.wake();
+    return CELLULAR_OK;
+}
+
 /** Copy status to out. @return Query result. */
 CellularError_t cellular_get_status(CellularStatus_t *out)
 {
@@ -225,6 +264,50 @@ static void emit(CellularContext_t *c, CellularEventType_t type, uint32_t id, Ce
         event.raw_error = c->status.raw_error;
     }
     c->cb(&event, c->context);
+}
+
+/** Resolve c's active publication with cause and raw evidence before callback. */
+static void publish_done(CellularContext_t *c, CellularError_t cause, int32_t raw)
+{
+    Ml307Publish_t *tx = &c->tx;
+    CellularEvent_t event = {.type = CELLULAR_EVT_PUBLISH_DONE, .request_id = tx->slot->id,
+                             .result = cause, .stage = CELL_ACCEPTED, .raw_error = raw};
+    if (cause == CELLULAR_OK)
+    {
+        event.stage = tx->slot->qos ? CELL_BROKER_ACKED : CELL_MODEM_ACCEPTED;
+    }
+    else if (tx->offset == tx->slot->length)
+    {
+        event.result = CELLULAR_ERR_DELIVERY_UNKNOWN;
+        if (tx->have_mid && c->at.ok)
+        {
+            event.stage = CELL_MODEM_ACCEPTED;
+        }
+    }
+    cellular_port.lock();
+    if (cause != CELLULAR_OK)
+    {
+        c->status.last_error = cause;
+        c->status.raw_error = raw;
+        ++c->stats.publish_fail_count;
+    }
+    c->slot.id = 0;
+    *tx = (Ml307Publish_t){0};
+    cellular_port.unlock();
+    c->cb(&event, c->context);
+}
+
+/** Start c's publication on an idle engine at now. */
+static void schedule_publish(CellularContext_t *c, uint32_t now)
+{
+    cellular_port.lock();
+    bool ready = c->slot.id && !c->stop_id && c->status.state == CELL_ONLINE;
+    cellular_port.unlock();
+    if (ready && !ml307_publish_begin(&c->tx, &c->slot, c->session.connection,
+                                      c->tx_topic, &c->at, now))
+    {
+        publish_done(c, CELLULAR_ERR_INVALID_PARAM, 0);
+    }
 }
 
 /** Initial echo-independent sync after power-up. */
@@ -345,6 +428,48 @@ static void lose_sync(CellularContext_t *c, AtResult_t result)
     release_tx(c);
 }
 
+/** Advance c's publication after UART result at now. Never retry the business payload. */
+static void process_publish(CellularContext_t *c, AtResult_t result, uint32_t now)
+{
+    Ml307Publish_t *tx = &c->tx;
+    if (c->status.state != CELL_ONLINE || c->session.connection != tx->connection)
+    {
+        result = AT_FAULT;
+        c->wire.fault = CELLULAR_ERR_OFFLINE;
+        c->wire.errors = (uint32_t)c->status.raw_error;
+    }
+    if (result == AT_WAITING)
+    {
+        int sent = ml307_publish_send(tx, &c->at, &c->wire, cellular_port.uart, now);
+        if (sent > 0)
+        {
+            cellular_port.lock();
+            c->stats.uart_tx_bytes += (uint32_t)sent;
+            cellular_port.unlock();
+        }
+        if (sent >= 0)
+        {
+            return;
+        }
+        result = AT_FAULT;
+        c->wire.fault = CELLULAR_ERR_UART;
+        c->wire.errors = AT_UART_ERROR;
+    }
+    if (result == AT_TIMEOUT || result == AT_FAULT)
+    {
+        /* Never send a probe as the rest of an unfinished payload. */
+        if (c->at.sent && tx->offset < tx->slot->length)
+        {
+            c->wire.reset_due = true;
+        }
+        lose_sync(c, result);
+        publish_done(c, result == AT_TIMEOUT ? CELLULAR_ERR_AT_TIMEOUT : c->wire.fault,
+                     (int32_t)c->wire.errors);
+        return;
+    }
+    publish_done(c, result == AT_SUCCESS ? CELLULAR_OK : CELLULAR_ERR_MQTT_PUBLISH, 0);
+}
+
 /** Recover c after uncertain framing. Preserve registered handlers across restart. */
 static void recover(CellularContext_t *c)
 {
@@ -439,6 +564,11 @@ void cellular_process(void)
         {
             return;
         }
+        if (c->slot.id)
+        {
+            c->tx.slot = &c->slot;
+            publish_done(c, CELLULAR_ERR_CANCELLED, 0);
+        }
         c->wire.probing = c->wire.recovering = c->wire.reset_due = c->wire.reset_used = false;
         cellular_port.modem->set_power(false);
         cellular_port.modem->set_sim_power(false);
@@ -524,8 +654,17 @@ void cellular_process(void)
         emit(c, CELLULAR_EVT_ERROR, 0, CELLULAR_ERR_INVALID_PARAM);
         return;
     }
+    if (!c->at.descriptor)
+    {
+        schedule_publish(c, now);
+    }
     bool session_command = c->at.context == &c->session;
     AtResult_t result = pump_at(c);
+    if (c->tx.slot)
+    {
+        process_publish(c, result, now);
+        return;
+    }
     if (result == AT_SUCCESS || result == AT_FAILURE)
     {
         if (result == AT_SUCCESS)

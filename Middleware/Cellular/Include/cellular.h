@@ -140,4 +140,9 @@ CellularError_t cellular_stop(uint32_t request_id);
 CellularError_t cellular_get_status(CellularStatus_t *out);
 /** Copy cumulative counters to out. @return OK or argument/initialization error. */
 CellularError_t cellular_get_statistics(CellularStatistics_t *out);
+/** Submit length bytes of payload on configured topic at qos 0/1 and priority.
+ * Inputs may be reused on return. @return OK promises a unique PUBLISH_DONE for
+ * request_id. A synchronous error never generates a completion. */
+CellularError_t cellular_publish(const char *topic, const uint8_t *payload, uint16_t length,
+                                 uint8_t qos, CellularPriority_t priority, uint32_t request_id);
 #endif
