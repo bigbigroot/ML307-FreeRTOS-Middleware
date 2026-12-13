@@ -4,9 +4,13 @@
 #include <assert.h>
 #include <string.h>
 
+/** Check AT behaviour outside the public service. */
+void test_at(void);
+
 /** Exercise two start/sync/stop cycles. @return Zero when assertions hold. */
 int main(void)
 {
+    test_at();
     MqttConfig_t cfg = {"broker", "dev", "user", "secret", 8883, 120, true, true};
     assert(cellular_init(&cfg, "/v1/device/dev/rx", "/v1/device/dev/tx", record, &fake) == CELLULAR_OK);
     for (unsigned i = 0; i < 2; ++i)
@@ -15,10 +19,20 @@ int main(void)
         cellular_process();
         assert(fake.power && fake.sim);
         assert(fake.length == 3 && !memcmp(fake.tx, "AT\r", 3));
-        fake_feed("\r\nOK\r\n");
+        fake_feed("\r\n+CEREG: 1\r\n+MYSTERY: 0\r\n");
+        cellular_process();
+        CellularStatus_t before;
+        CellularStatistics_t counters;
+        assert(cellular_get_status(&before) == CELLULAR_OK && before.state == CELL_BOOT);
+        assert(before.network_status == CELL_NETWORK_REGISTERED);
+        assert(cellular_get_statistics(&counters) == CELLULAR_OK);
+        assert(counters.unknown_urc_count == i + 1);
+        fake_feed("\r\nOK\r\n+CEREG: 0\r\n");
+        fake.now += 32;
         cellular_process();
         CellularStatus_t status;
         assert(cellular_get_status(&status) == CELLULAR_OK && status.state == CELL_SIM);
+        assert(status.network_status == CELL_NETWORK_UNKNOWN);
         assert(cellular_stop(2) == CELLULAR_OK);
         assert(cellular_stop(3) == CELLULAR_ERR_BUSY);
         cellular_process();

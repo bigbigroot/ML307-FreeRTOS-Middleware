@@ -1,5 +1,6 @@
 /** @file Single-worker service, with synchronized requests and snapshots. */
 #include "cellular_port.h"
+#include "at_engine.h"
 #include <string.h>
 
 #ifndef CFG_CELLULAR_SYNC_MS
@@ -14,15 +15,29 @@ typedef struct
     const char *rx_topic, *tx_topic;
     CellularEventCallback_t cb;
     void *context;
-    uint32_t start_id, stop_id, batch, since;
+    uint32_t start_id, stop_id, batch;
     CellularStatus_t status;
     CellularStatistics_t stats;
-    bool sent;
-    unsigned matched;
+    AtEngine_t at;
+    AtUrcNode_t registration;
 } CellularContext_t;
 
 /** One process-wide service initialized before starting tasks. */
 static CellularContext_t service;
+
+/** Observe basic ML307 CEREG notification data of length bytes for service context. */
+static void registration(const uint8_t *data, uint16_t length, void *context)
+{
+    CellularContext_t *c = context;
+    if (length != 9 || data[7] != ' ' || data[8] < '0' || data[8] > '5')
+    {
+        return;
+    }
+    bool registered = data[8] == '1' || data[8] == '5';
+    cellular_port.lock();
+    c->status.network_status = registered ? CELL_NETWORK_REGISTERED : CELL_NETWORK_UNKNOWN;
+    cellular_port.unlock();
+}
 
 /** Copy configuration per cellular.h. @return Synchronous acceptance result. */
 CellularError_t cellular_init(const MqttConfig_t *cfg, const char *rx_topic,
@@ -54,6 +69,12 @@ CellularError_t cellular_init(const MqttConfig_t *cfg, const char *rx_topic,
         *fields[i] = memcpy(c->strings + used, s, n);
         used += n;
     }
+    c->registration = (AtUrcNode_t){"+CEREG:", registration, c, NULL};
+    if (!at_register(&c->at, &c->registration))
+    {
+        return CELLULAR_ERR_INVALID_PARAM;
+    }
+    at_freeze(&c->at);
     c->cb = cb;
     c->context = context;
     return CELLULAR_OK;
@@ -123,6 +144,43 @@ static void emit(CellularContext_t *c, CellularEventType_t type, uint32_t id, Ce
     c->cb(&event, c->context);
 }
 
+/** Initial echo-independent sync after power-up. */
+static const AtDescriptor_t sync_command = {"AT", CFG_CELLULAR_SYNC_MS, 0, NULL, NULL};
+
+/** Write c's pending command, then process a bounded UART batch before checking time.
+ * @return The transaction outcome or waiting/idle. */
+static AtResult_t pump_at(CellularContext_t *c)
+{
+    AtEngine_t *at = &c->at;
+    if (at->descriptor && !at->sent)
+    {
+        uint16_t length = (uint16_t)strlen(at->command);
+        if (cellular_port.uart->write((const uint8_t *)at->command, length, ++c->batch)
+            == AT_TRANSPORT_OK)
+        {
+            at_sent(at);
+            cellular_port.lock();
+            c->stats.uart_tx_bytes += length;
+            cellular_port.unlock();
+        }
+    }
+    for (unsigned i = 0; i < 4; ++i)
+    {
+        uint8_t bytes[64];
+        uint16_t n = cellular_port.uart->read(bytes, sizeof bytes);
+        if (!n)
+        {
+            break;
+        }
+        at_feed(at, bytes, n);
+        cellular_port.lock();
+        c->stats.uart_rx_bytes += n;
+        c->stats.unknown_urc_count = at->unknown;
+        cellular_port.unlock();
+    }
+    return at_poll(at, cellular_port.clock->get_time_ms());
+}
+
 /** Pump the worker once. Only the worker writes protocol state. */
 void cellular_process(void)
 {
@@ -142,8 +200,8 @@ void cellular_process(void)
         cellular_port.lock();
         c->start_id = c->stop_id = 0;
         c->status.state = CELL_OFF;
-        c->sent = false;
-        c->matched = 0;
+        c->status.network_status = CELL_NETWORK_UNKNOWN;
+        at_reset(&c->at);
         cellular_port.unlock();
         emit(c, CELLULAR_EVT_STOPPED, stop, CELLULAR_OK);
         return;
@@ -152,56 +210,35 @@ void cellular_process(void)
     {
         cellular_port.modem->set_sim_power(true);
         cellular_port.modem->set_power(true);
+        at_begin(&c->at, &sync_command, c, cellular_port.clock->get_time_ms(), NULL, 0);
         cellular_port.lock();
-        c->since = cellular_port.clock->get_time_ms();
         c->status.last_error = CELLULAR_OK;
         c->status.state = CELL_BOOT;
         cellular_port.unlock();
     }
-    if (c->status.state != CELL_BOOT)
+    AtResult_t result = pump_at(c);
+    if (result == AT_SUCCESS)
     {
-        return;
-    }
-    if (!c->sent)
-    {
-        if (cellular_port.uart->write((const uint8_t *)"AT\r", 3, ++c->batch) == AT_TRANSPORT_OK)
-        {
-            c->sent = true;
-            cellular_port.lock();
-            c->stats.uart_tx_bytes += 3;
-            cellular_port.unlock();
-        }
-    }
-    for (unsigned i = 0; c->sent && i < 4; ++i)
-    {
-        uint8_t bytes[64];
-        uint16_t n = cellular_port.uart->read(bytes, sizeof bytes);
-        if (!n)
-        {
-            break;
-        }
         cellular_port.lock();
-        c->stats.uart_rx_bytes += n;
+        c->status.state = CELL_SIM;
         cellular_port.unlock();
-        for (unsigned j = 0; j < n; ++j)
-        {
-            c->matched = bytes[j] == "\r\nOK\r\n"[c->matched] ? c->matched + 1 : bytes[j] == '\r';
-            if (c->matched == 6)
-            {
-                cellular_port.lock();
-                c->status.state = CELL_SIM;
-                cellular_port.unlock();
-                return;
-            }
-        }
     }
-    if ((uint32_t)(cellular_port.clock->get_time_ms() - c->since) >= CFG_CELLULAR_SYNC_MS)
+    else if (result == AT_TIMEOUT || result == AT_FAILURE)
     {
+        CellularError_t error = result == AT_TIMEOUT ? CELLULAR_ERR_AT_TIMEOUT
+                                                     : CELLULAR_ERR_AT_RESPONSE;
         cellular_port.lock();
         c->status.state = CELL_BACKOFF;
-        c->status.last_error = CELLULAR_ERR_AT_TIMEOUT;
-        ++c->stats.at_timeout_count;
+        c->status.last_error = error;
+        if (result == AT_TIMEOUT)
+        {
+            ++c->stats.at_timeout_count;
+        }
+        else
+        {
+            ++c->stats.at_error_count;
+        }
         cellular_port.unlock();
-        emit(c, CELLULAR_EVT_ERROR, 0, CELLULAR_ERR_AT_TIMEOUT);
+        emit(c, CELLULAR_EVT_ERROR, 0, error);
     }
 }
