@@ -6,6 +6,8 @@
 
 /** Check AT behaviour outside the public service. */
 void test_at(void);
+/** Validate V05, V11 and V12. */
+void test_recovery(void);
 
 /** Exercise two start/sync/stop cycles. @return Zero when assertions hold. */
 int main(void)
@@ -55,5 +57,9 @@ int main(void)
     assert(fake.events[0].result == CELLULAR_ERR_AT_TIMEOUT);
     CellularStatistics_t stats;
     assert(cellular_get_statistics(&stats) == CELLULAR_OK && stats.at_timeout_count == 1);
+    assert(cellular_stop(5) == CELLULAR_OK);
+    cellular_process();
+    fake = (Fake_t){0};
+    test_recovery();
     return 0;
 }

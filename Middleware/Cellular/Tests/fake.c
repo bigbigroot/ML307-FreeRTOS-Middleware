@@ -32,7 +32,9 @@ static uint16_t receive(uint8_t *dst, uint16_t capacity)
 /** Capture length bytes of data for batch. @return Whole segment accepted. */
 static AtTransportStatus_t transmit(const uint8_t *data, uint16_t length, uint32_t batch)
 {
-    (void)batch;
+    fake.batch = batch;
+    fake.source = data;
+    fake.done = fake.hold ? 0 : batch;
     assert(fake.length + length <= sizeof fake.tx);
     memcpy(fake.tx + fake.length, data, length);
     fake.length += length;
@@ -79,8 +81,38 @@ static void wake(void)
 {
     assert(!fake.locked);
 }
+/** Consume a matching batch. @return True when the driver has released memory. */
+static bool done(uint32_t batch)
+{
+    if (fake.done != batch)
+    {
+        return false;
+    }
+    fake.done = 0;
+    return true;
+}
+/** Request cancellation of batch. @return Injected cancellation status. */
+static AtTransportStatus_t abort_tx(uint32_t batch)
+{
+    assert(batch == fake.batch);
+    ++fake.aborts;
+    return fake.abort_result;
+}
+/** Reinitialize virtual UART. @return Injected rebuild status. */
+static AtTransportStatus_t rebuild(void)
+{
+    ++fake.rebuilds;
+    return fake.rebuild_result;
+}
+/** @return Injected UART error latch, cleared on read. */
+static uint32_t take_errors(void)
+{
+    uint32_t errors = fake.errors;
+    fake.errors = 0;
+    return errors;
+}
 /** Inject virtual UART. */
-static const AtTransport_t uart = {transmit, receive};
+static const AtTransport_t uart = {transmit, receive, done, abort_tx, rebuild, take_errors};
 /** Inject wrapping clock. */
 static const AtClock_t timer = {now};
 /** Inject board controls. */

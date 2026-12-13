@@ -35,14 +35,14 @@ typedef struct
 /** Result delivered exactly once by at_poll. */
 typedef enum
 {
-    AT_IDLE, AT_WAITING, AT_SUCCESS, AT_FAILURE, AT_TIMEOUT
+    AT_IDLE, AT_WAITING, AT_SUCCESS, AT_FAILURE, AT_TIMEOUT, AT_FAULT
 } AtResult_t;
 
 /** Zero-initialize once. Only the communication task may mutate this instance. */
 typedef struct AtEngine
 {
     AtUrcNode_t *nodes;
-    bool frozen, dispatching, cr, discard;
+    bool frozen, dispatching, cr, discard, damaged;
     uint16_t used;
     char line[CFG_CELLULAR_AT_LINE_BYTES];
     uint32_t unknown;
