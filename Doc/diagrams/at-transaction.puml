@@ -16,6 +16,8 @@ Abort --> Resync : 驱动已释放源缓冲区
 Prompt --> Resync : 提示超时
 Response --> Resync : 超时或失步
 Async --> Resync : 结果超时
-Resync --> Done : 已恢复或转交模块重启
+Resync : 丢弃积压并隔离通知
+Resync : AT+CSQ 有效信息行及后续 OK
+Resync --> Done : 已恢复或转交模块重启一次
 Done --> Idle : 一次性提交结果
 @enduml

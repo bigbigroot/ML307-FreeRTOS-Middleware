@@ -9,7 +9,7 @@ typedef enum
     AT_TRANSPORT_OK, AT_TRANSPORT_BUSY, AT_TRANSPORT_ERROR
 } AtTransportStatus_t;
 
-/** Sticky RX fault bits, atomically cleared by the communication task. */
+/** Fallback raw diagnostics for overflow and generic transport errors. */
 enum
 {
     AT_UART_OVERFLOW = 1U, AT_UART_ERROR = 2U
@@ -25,8 +25,6 @@ typedef struct
     AtTransportStatus_t (*abort_tx)(uint32_t batch);
     /** Rebuild UART and clear stale interrupts. Only OK proves memory release. */
     AtTransportStatus_t (*rebuild)(void);
-    /** Atomically return and clear the UART fault mask. */
-    uint32_t (*take_errors)(void);
 } AtTransport_t;
 
 /** Wrapping monotonic milliseconds. */
@@ -55,8 +53,9 @@ typedef struct
     void (*lock)(void);
     void (*unlock)(void);
     void (*wake)(void);
-    /** Enter a bounded RX critical section from the worker or UART producer.
-     * Own the required publication barriers. Return prior interrupt state.
+    /** Exclude the UART producer and worker from concurrent RX ring or fault latch access.
+     * Callable from the worker and producer task or ISR without blocking.
+     * Order ring data writes before index publication. Return prior interrupt state.
      */
     uint32_t (*rx_lock)(void);
     /** Leave the RX critical section and restore the saved state. */
@@ -72,6 +71,12 @@ extern const CellularPort_t cellular_port;
  * The caller notifies the worker after publishing input, including short writes.
  */
 uint16_t cellular_rx_feed(const uint8_t *data, uint16_t length);
+
+/** Latch UART hardware errors from the single UART producer in ISR or task context.
+ * @param errors Platform-defined bit mask. Zero has no effect. Repeated reports are
+ * combined by bitwise OR until taken by the worker. The caller notifies the worker.
+ */
+void cellular_rx_error(uint32_t errors);
 
 /** Execute one bounded iteration from the sole communication task.
  * @return Maximum wait in milliseconds, zero when work remains. */

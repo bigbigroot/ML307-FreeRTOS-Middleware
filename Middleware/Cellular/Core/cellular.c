@@ -60,8 +60,11 @@ static union
     uint8_t storage[sizeof(RingBuffer_t) + CELLULAR_RX_CAPACITY + 1U];
 } uart_rx;
 
-/** Sticky overflow bit set when any invocation drops input. */
+/** Sticky hardware error mask protected by the RX guard. */
 static uint32_t rx_errors;
+
+/** A short feed latches overflow independently of the hardware error mask. */
+static bool rx_overflow;
 
 uint16_t cellular_rx_feed(const uint8_t *data, uint16_t length)
 {
@@ -69,10 +72,17 @@ uint16_t cellular_rx_feed(const uint8_t *data, uint16_t length)
     uint16_t accepted = ringbuffer_write(&uart_rx.ring, data, length, sizeof uart_rx.storage);
     if (accepted < length)
     {
-        rx_errors |= AT_UART_OVERFLOW;
+        rx_overflow = true;
     }
     cellular_port.rx_unlock(state);
     return accepted;
+}
+
+void cellular_rx_error(uint32_t errors)
+{
+    uint32_t state = cellular_port.rx_lock();
+    rx_errors |= errors;
+    cellular_port.rx_unlock(state);
 }
 
 /** @return The current number of unread RX bytes. */
@@ -93,22 +103,41 @@ static uint16_t rx_read(uint8_t *dst, uint16_t capacity)
     return count;
 }
 
-/** @return Latched input errors, clearing the latch before leaving the RX guard. */
-static uint32_t rx_take_errors(void)
+/** Take the RX fault latches atomically and update worker c's diagnostics. */
+static void rx_collect_faults(CellularContext_t *c)
 {
     uint32_t state = cellular_port.rx_lock();
     uint32_t errors = rx_errors;
+    bool overflow = rx_overflow;
     rx_errors = 0;
+    rx_overflow = false;
     cellular_port.rx_unlock(state);
-    return errors | cellular_port.uart->take_errors();
+
+    c->wire.errors |= errors;
+    if (overflow)
+    {
+        c->wire.fault = CELLULAR_ERR_RX_OVERFLOW;
+        cellular_port.lock();
+        ++c->stats.rx_overflow_count;
+        cellular_port.unlock();
+    }
 }
 
-/** Remove queued input from the previous modem power cycle. */
-static void rx_clear(void)
+/** Remove queued input and pending faults from the previous modem power cycle. */
+static void rx_clear(CellularContext_t *c)
 {
     uint32_t state = cellular_port.rx_lock();
     ringbuffer_init(&uart_rx.ring);
+    bool overflow = rx_overflow;
+    rx_errors = 0;
+    rx_overflow = false;
     cellular_port.rx_unlock(state);
+    if (overflow)
+    {
+        cellular_port.lock();
+        ++c->stats.rx_overflow_count;
+        cellular_port.unlock();
+    }
 }
 
 /** Observe basic ML307 CEREG notification data of length bytes for service context. */
@@ -541,8 +570,10 @@ static AtResult_t pump_at(CellularContext_t *c)
 {
     AtEngine_t *at = &c->at;
     AtWire_t *w = &c->wire;
-    w->errors = rx_take_errors();
-    if (!w->errors && at->descriptor && !at->sent)
+    w->errors = 0;
+    w->fault = CELLULAR_OK;
+    rx_collect_faults(c);
+    if (w->fault == CELLULAR_OK && !w->errors && at->descriptor && !at->sent)
     {
         uint16_t length = (uint16_t)strlen(at->command);
         AtTransportStatus_t tx = wire_write(w, cellular_port.uart,
@@ -578,13 +609,13 @@ static AtResult_t pump_at(CellularContext_t *c)
         {
             at->deadline_bytes = n ? (uint16_t)(limit - n) : 0;
         }
-        w->errors |= rx_take_errors();
+        rx_collect_faults(c);
         if (!n)
         {
             break;
         }
         --c->batches_left;
-        if (!w->errors && !at->damaged)
+        if (w->fault == CELLULAR_OK && !w->errors && !at->damaged)
         {
             feed_lines(c, bytes, n);
         }
@@ -597,10 +628,17 @@ static AtResult_t pump_at(CellularContext_t *c)
             break;
         }
     }
+    if (w->fault == CELLULAR_ERR_RX_OVERFLOW)
+    {
+        if (!w->errors)
+        {
+            w->errors = AT_UART_OVERFLOW;
+        }
+        return AT_FAULT;
+    }
     if (w->errors || at->damaged)
     {
-        w->fault = (w->errors & AT_UART_OVERFLOW) ? CELLULAR_ERR_RX_OVERFLOW :
-                   w->errors ? CELLULAR_ERR_UART : CELLULAR_ERR_AT_RESPONSE;
+        w->fault = w->errors ? CELLULAR_ERR_UART : CELLULAR_ERR_AT_RESPONSE;
         return AT_FAULT;
     }
     uint32_t now = cellular_port.clock->get_time_ms();
@@ -664,9 +702,9 @@ static void lose_sync(CellularContext_t *c, AtResult_t result)
     c->status.raw_error = (int32_t)c->wire.errors;
     c->stats.at_timeout_count += result == AT_TIMEOUT;
     c->stats.at_error_count += result != AT_TIMEOUT;
-    c->stats.rx_overflow_count += error == CELLULAR_ERR_RX_OVERFLOW;
     cellular_port.unlock();
     c->wire.recovering = true;
+    c->rx = (Ml307Rx_t){.topic = c->rx_topic};
     at_reset(&c->at);
     emit(c, CELLULAR_EVT_ERROR, 0, error);
     release_tx(c);
@@ -742,6 +780,8 @@ static void recover(CellularContext_t *c)
             }
             w->reset_due = false;
         }
+        /* Faults accumulated before the probe belong to the discarded stream. */
+        rx_collect_faults(c);
         /* Discard pre-probe backlog, including replies accumulated during abort. */
         uint8_t stale[64];
         while (c->batches_left)
@@ -764,7 +804,7 @@ static void recover(CellularContext_t *c)
             w->reset_used = true;
             w->reset_due = w->recovering = false;
             cellular_port.modem->set_power(false);
-            rx_clear();
+            rx_clear(c);
             cellular_port.lock();
             ++c->stats.modem_reset_count;
             ++c->status.modem_reset_count;
@@ -778,7 +818,9 @@ static void recover(CellularContext_t *c)
         at_begin(&c->at, &probe, c, cellular_port.clock->get_time_ms(), NULL, 0);
         w->probing = true;
     }
+    c->at.suppress_urcs = true;
     AtResult_t result = pump_at(c);
+    c->at.suppress_urcs = false;
     if (result == AT_WAITING)
     {
         return;
@@ -862,7 +904,6 @@ static void process_stop(CellularContext_t *c, uint32_t start, uint32_t stop)
             c->status.raw_error = (int32_t)c->wire.errors;
             c->stats.at_timeout_count += timeout;
             c->stats.at_error_count += !timeout;
-            c->stats.rx_overflow_count += error == CELLULAR_ERR_RX_OVERFLOW;
             cellular_port.unlock();
             emit(c, CELLULAR_EVT_ERROR, 0, error);
         }
@@ -874,8 +915,8 @@ static void process_stop(CellularContext_t *c, uint32_t start, uint32_t stop)
     }
     c->wire.probing = c->wire.recovering = c->wire.reset_due = c->wire.reset_used = false;
     cellular_port.modem->set_power(false);
-    rx_clear();
     cellular_port.modem->set_sim_power(false);
+    rx_clear(c);
     c->started = c->init_done = c->online_notified = false;
     c->session = (Ml307Session_t){0};
     cellular_port.lock();

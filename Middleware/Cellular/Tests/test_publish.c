@@ -152,7 +152,7 @@ void test_publish(void)
     fake_online(45);
     fake.count = 0;
     vector(257, 1, 46);
-    fake.errors = AT_UART_ERROR;
+    cellular_rx_error(AT_UART_ERROR);
     cellular_process();
     failure(46, CELLULAR_ERR_DELIVERY_UNKNOWN, CELL_ACCEPTED, AT_UART_ERROR);
 
@@ -160,7 +160,7 @@ void test_publish(void)
     fake.count = 0;
     assert(cellular_publish(TOPIC, bytes, 1, 1, CELL_HIGH, 48) == CELLULAR_OK);
     cellular_process();
-    fake.errors = AT_UART_ERROR;
+    cellular_rx_error(AT_UART_ERROR);
     cellular_process();
     failure(48, CELLULAR_ERR_UART, CELL_ACCEPTED, AT_UART_ERROR);
 }

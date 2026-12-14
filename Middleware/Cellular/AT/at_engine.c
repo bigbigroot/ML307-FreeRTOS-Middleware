@@ -46,6 +46,10 @@ static bool response(AtEngine_t *at)
 static void dispatch(AtEngine_t *at)
 {
     bool known = response(at);
+    if (at->suppress_urcs)
+    {
+        return;
+    }
     for (AtUrcNode_t *it = at->nodes; it; it = it->next)
     {
         size_t n = strlen(it->prefix);

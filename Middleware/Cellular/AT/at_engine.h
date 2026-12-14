@@ -43,6 +43,7 @@ typedef struct AtEngine
 {
     AtUrcNode_t *nodes;
     bool frozen, dispatching, cr, discard, damaged;
+    bool suppress_urcs; /**< Allow only transaction matching during a recovery probe. */
     /** Optional comma-delimited header detector and streaming body consumer. */
     bool (*begin_body)(const char *header, void *owner);
     void (*body_byte)(uint8_t byte, void *owner);
