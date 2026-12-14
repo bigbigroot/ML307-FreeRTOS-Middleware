@@ -18,9 +18,8 @@ static void vector(unsigned n)
     }
     strcat(line, "\r\n");
     fake_feed(line);
-    while (fake.used)
+    while (cellular_process() == 0)
     {
-        cellular_process();
     }
     if (n > 257)
     {
@@ -34,11 +33,50 @@ static void vector(unsigned n)
     }
 }
 
+/** Fill the receive ring across its physical end and reuse each source immediately. */
+static void test_feed_capacity(void)
+{
+    fake_online(82);
+    static const char line[] = RX "5,5,000D0a222C\r\n";
+    uint8_t first[1024 - (sizeof line - 1) + 7];
+    uint8_t last[sizeof line - 1 - 7];
+    for (size_t i = 0; i < sizeof first - 7; i += 2)
+    {
+        memcpy(first + i, "\r\n", 2);
+    }
+    memcpy(first + sizeof first - 7, line, 7);
+    memcpy(last, line + 7, sizeof last);
+
+    CellularStatistics_t before, after;
+    assert(cellular_get_statistics(&before) == CELLULAR_OK);
+    assert(cellular_rx_feed(NULL, 0) == 0);
+    assert(cellular_rx_feed(first, sizeof first) == sizeof first);
+    memset(first, 0, sizeof first);
+    assert(cellular_rx_feed(last, sizeof last) == sizeof last);
+    memset(last, 0, sizeof last);
+
+    assert(fake.count == 2);
+    for (unsigned i = 0; i < 3; ++i)
+    {
+        assert(cellular_process() == 0);
+        assert(fake.count == 2);
+    }
+    cellular_process();
+    assert(fake.count == 3 && fake.events[2].type == CELLULAR_EVT_MESSAGE);
+    assert(fake.events[2].length == 5 && !memcmp(fake.events[2].payload, "\0\r\n\",", 5));
+    assert(cellular_get_statistics(&after) == CELLULAR_OK);
+    assert(after.uart_rx_bytes == before.uart_rx_bytes + 1024);
+    assert(after.rx_peak_usage == 1024 && after.rx_overflow_count == before.rx_overflow_count);
+
+    assert(cellular_stop(83) == CELLULAR_OK);
+    fake_finish_stop();
+    fake = (Fake_t){0};
+}
+
 /** Check split and coalesced notifications through the fake wrapping UART. */
 void test_rx(void)
 {
     fake_online(80);
-    fake.head = sizeof fake.rx - 15;
     const char *line = RX "5,5,000D0a222C\r\n";
     for (; *line; ++line)
     {
@@ -72,9 +110,8 @@ void test_rx(void)
         fake_feed("0");
     }
     fake_feed("\r\n" RX "1,1,88\r\n");
-    while (fake.used)
+    while (cellular_process() == 0)
     {
-        cellular_process();
     }
     assert(fake.count == 8 && fake.events[7].payload[0] == 0x88);
     assert(cellular_get_statistics(&after) == CELLULAR_OK);
@@ -85,4 +122,5 @@ void test_rx(void)
     assert(cellular_stop(81) == CELLULAR_OK);
     fake_finish_stop();
     fake = (Fake_t){0};
+    test_feed_capacity();
 }

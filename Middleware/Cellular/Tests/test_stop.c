@@ -149,7 +149,7 @@ void test_health(void)
     assert(cellular_process() == 0);
     assert(cellular_get_statistics(&stats) == CELLULAR_OK && stats.rx_peak_usage >= 400);
     ++fake.now;
-    assert(cellular_process() == 31 && !fake.used);
+    assert(cellular_process() == 31);
     assert(cellular_stop(107) == CELLULAR_OK);
     fake_finish_stop();
     fake = (Fake_t){0};

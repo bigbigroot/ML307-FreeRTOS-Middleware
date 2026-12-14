@@ -9,6 +9,7 @@
 #include "publish_pool.h"
 #include "../Modem/ML307/ml307_monitor.h"
 #include "../Modem/ML307/ml307_rx.h"
+#include "../../Utility/ring_buffer.h"
 #include <string.h>
 
 #ifndef CFG_CELLULAR_SYNC_MS
@@ -48,6 +49,67 @@ typedef struct
 
 /** One process-wide service initialized before starting tasks. */
 static CellularContext_t service;
+
+/** Effective RX capacity excludes the slot that distinguishes full from empty. */
+#define CELLULAR_RX_CAPACITY 1024U
+
+/** Aligned static ring with 1024 usable bytes and one reserved slot. */
+static union
+{
+    RingBuffer_t ring;
+    uint8_t storage[sizeof(RingBuffer_t) + CELLULAR_RX_CAPACITY + 1U];
+} uart_rx;
+
+/** Sticky overflow bit set when any invocation drops input. */
+static uint32_t rx_errors;
+
+uint16_t cellular_rx_feed(const uint8_t *data, uint16_t length)
+{
+    uint32_t state = cellular_port.rx_lock();
+    uint16_t accepted = ringbuffer_write(&uart_rx.ring, data, length, sizeof uart_rx.storage);
+    if (accepted < length)
+    {
+        rx_errors |= AT_UART_OVERFLOW;
+    }
+    cellular_port.rx_unlock(state);
+    return accepted;
+}
+
+/** @return The current number of unread RX bytes. */
+static uint16_t rx_available(void)
+{
+    uint32_t state = cellular_port.rx_lock();
+    uint16_t used = ringbuffer_used(&uart_rx.ring, sizeof uart_rx.storage);
+    cellular_port.rx_unlock(state);
+    return used;
+}
+
+/** Copy up to capacity bytes into dst. @return Bytes removed from the RX ring. */
+static uint16_t rx_read(uint8_t *dst, uint16_t capacity)
+{
+    uint32_t state = cellular_port.rx_lock();
+    uint16_t count = ringbuffer_read(&uart_rx.ring, dst, capacity, sizeof uart_rx.storage);
+    cellular_port.rx_unlock(state);
+    return count;
+}
+
+/** @return Latched input errors, clearing the latch before leaving the RX guard. */
+static uint32_t rx_take_errors(void)
+{
+    uint32_t state = cellular_port.rx_lock();
+    uint32_t errors = rx_errors;
+    rx_errors = 0;
+    cellular_port.rx_unlock(state);
+    return errors | cellular_port.uart->take_errors();
+}
+
+/** Remove queued input from the previous modem power cycle. */
+static void rx_clear(void)
+{
+    uint32_t state = cellular_port.rx_lock();
+    ringbuffer_init(&uart_rx.ring);
+    cellular_port.rx_unlock(state);
+}
 
 /** Observe basic ML307 CEREG notification data of length bytes for service context. */
 static void registration(const uint8_t *data, uint16_t length, void *context)
@@ -479,7 +541,7 @@ static AtResult_t pump_at(CellularContext_t *c)
 {
     AtEngine_t *at = &c->at;
     AtWire_t *w = &c->wire;
-    w->errors = cellular_port.uart->take_errors();
+    w->errors = rx_take_errors();
     if (!w->errors && at->descriptor && !at->sent)
     {
         uint16_t length = (uint16_t)strlen(at->command);
@@ -504,19 +566,19 @@ static AtResult_t pump_at(CellularContext_t *c)
     if (expired && !at->deadline_bytes)
     {
         /* Freeze the boundary once. Later arrivals cannot postpone this timeout. */
-        at->deadline_bytes = cellular_port.uart->available();
+        at->deadline_bytes = rx_available();
     }
     while (c->batches_left && (!expired || at->deadline_bytes))
     {
         uint8_t bytes[64];
         uint16_t limit = at->deadline_bytes;
         uint16_t capacity = limit && limit < sizeof bytes ? limit : sizeof bytes;
-        uint16_t n = cellular_port.uart->read(bytes, capacity);
+        uint16_t n = rx_read(bytes, capacity);
         if (limit)
         {
             at->deadline_bytes = n ? (uint16_t)(limit - n) : 0;
         }
-        w->errors |= cellular_port.uart->take_errors();
+        w->errors |= rx_take_errors();
         if (!n)
         {
             break;
@@ -554,7 +616,7 @@ static AtResult_t pump_at(CellularContext_t *c)
     {
         if (!expired && now - at->since >= duration && !c->batches_left)
         {
-            at->deadline_bytes = cellular_port.uart->available();
+            at->deadline_bytes = rx_available();
         }
         if (at->deadline_bytes)
         {
@@ -684,7 +746,7 @@ static void recover(CellularContext_t *c)
         uint8_t stale[64];
         while (c->batches_left)
         {
-            uint16_t n = cellular_port.uart->read(stale, sizeof stale);
+            uint16_t n = rx_read(stale, sizeof stale);
             if (!n)
             {
                 break;
@@ -702,6 +764,7 @@ static void recover(CellularContext_t *c)
             w->reset_used = true;
             w->reset_due = w->recovering = false;
             cellular_port.modem->set_power(false);
+            rx_clear();
             cellular_port.lock();
             ++c->stats.modem_reset_count;
             ++c->status.modem_reset_count;
@@ -811,6 +874,7 @@ static void process_stop(CellularContext_t *c, uint32_t start, uint32_t stop)
     }
     c->wire.probing = c->wire.recovering = c->wire.reset_due = c->wire.reset_used = false;
     cellular_port.modem->set_power(false);
+    rx_clear();
     cellular_port.modem->set_sim_power(false);
     c->started = c->init_done = c->online_notified = false;
     c->session = (Ml307Session_t){0};
@@ -1061,10 +1125,10 @@ static uint32_t next_wait(CellularContext_t *c, uint32_t now)
 uint32_t cellular_process(void)
 {
     CellularContext_t *c = &service;
-    uint16_t used = cellular_port.uart->available();
+    uint16_t used = rx_available();
     c->batches_left = 4;
     process_requests(c);
-    uint16_t remaining = cellular_port.uart->available();
+    uint16_t remaining = rx_available();
     uint32_t now = cellular_port.clock->get_time_ms();
     cellular_port.lock();
     if (used > c->stats.rx_peak_usage)

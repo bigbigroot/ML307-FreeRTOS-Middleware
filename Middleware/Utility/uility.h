@@ -24,7 +24,6 @@ extern "C" {
 /* -------------------------------------------------------------------------------------------- */
 /*                                           Includes                                           */
 /* -------------------------------------------------------------------------------------------- */
-#include <cmsis_compiler.h>
 #include <stdint.h>
 
 /* -------------------------------------------------------------------------------------------- */
@@ -44,7 +43,7 @@ extern "C" {
  * @param len length of the memory
  * @return uint8_t the Exclusive or vaule
  */
-__STATIC_INLINE uint8_t Exclusive_OR_8bits(void *buf, int len)
+static inline uint8_t Exclusive_OR_8bits(void *buf, int len)
 {
     uint8_t xOR = 0;
     uint8_t *p = buf;
@@ -64,7 +63,7 @@ __STATIC_INLINE uint8_t Exclusive_OR_8bits(void *buf, int len)
  * @param n2 signed words
  * @return int32_t  the biggest value
  */
-__STATIC_INLINE int32_t Max(int32_t n1, int32_t n2)
+static inline int32_t Max(int32_t n1, int32_t n2)
 {
     int32_t diff = n1 - n2;
 
@@ -79,7 +78,7 @@ __STATIC_INLINE int32_t Max(int32_t n1, int32_t n2)
  * @param n2 signed words
  * @return int32_t  the smallest value
  */
-__STATIC_INLINE int32_t Min(int32_t n1, int32_t n2)
+static inline int32_t Min(int32_t n1, int32_t n2)
 {
     int32_t diff = n1 - n2;
 
@@ -92,7 +91,7 @@ __STATIC_INLINE int32_t Min(int32_t n1, int32_t n2)
  * @param n the signed words
  * @return uint32_t the absolute value 
  */
-__STATIC_INLINE uint32_t Abs(int32_t n)
+static inline uint32_t Abs(int32_t n)
 {
     uint32_t s = (n >> 31);
     return (n + s) ^ s;
@@ -107,7 +106,7 @@ __STATIC_INLINE uint32_t Abs(int32_t n)
  * @param n2 signed half words
  * @return uint32_t  the smallest value
  */
-__STATIC_INLINE int16_t Max16(int16_t n1, int16_t n2)
+static inline int16_t Max16(int16_t n1, int16_t n2)
 {
     int16_t diff = n1 - n2;
 
@@ -123,7 +122,7 @@ __STATIC_INLINE int16_t Max16(int16_t n1, int16_t n2)
  * @param n2 signed half words
  * @return uint32_t  the smallest value
  */
-__STATIC_INLINE int16_t Min16(int16_t n1, int16_t n2)
+static inline int16_t Min16(int16_t n1, int16_t n2)
 {
     int16_t diff = n1 - n2;
 
@@ -138,7 +137,7 @@ __STATIC_INLINE int16_t Min16(int16_t n1, int16_t n2)
  * @param n the signed half word
  * @return uint32_t the absolute value 
  */
-__STATIC_INLINE uint16_t Abs16(int16_t n)
+static inline uint16_t Abs16(int16_t n)
 {
     uint16_t s = (n >> 15);
     return (n + s) ^ s;
@@ -151,19 +150,19 @@ __STATIC_INLINE uint16_t Abs16(int16_t n)
  * @param n the signed byte (character)
  * @return uint32_t the absolute value 
  */
-__STATIC_INLINE uint8_t Abs8(int8_t n)
+static inline uint8_t Abs8(int8_t n)
 {
     uint8_t s = (n >> 7);
     return (n ^ s) - s;
 }
 
-__STATIC_INLINE int16_t ConvertEndian16(uint16_t data)
+static inline int16_t ConvertEndian16(uint16_t data)
 {
     return (data >> 8) | (data << 8);
 }
 
 
-__STATIC_INLINE int32_t ConvertEndian32(uint32_t data)
+static inline int32_t ConvertEndian32(uint32_t data)
 {
     return (data >> 24) | (data << 24) |
             ((data & 0x0000ff00UL) << 16) |
