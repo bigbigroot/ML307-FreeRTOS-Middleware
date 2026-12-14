@@ -1,7 +1,18 @@
-/** @file Serialized NET-07 checks for silent loss of connectivity. */
+/**
+ * @file ml307_monitor.c
+ * @brief Serialized NET-07 checks for silent loss of connectivity.
+ */
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                           Includes                                           */
+/* -------------------------------------------------------------------------------------------- */
 #include "ml307_monitor.h"
 #include "ml307_session.h"
 #include <string.h>
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                          Functions                                           */
+/* -------------------------------------------------------------------------------------------- */
 
 /** Parse a complete MQTT state line for monitor context. @return Valid response. */
 static bool mqtt_info(const char *line, void *context)
@@ -54,8 +65,10 @@ static bool signal_info(const char *line, void *context)
 
 /** Session state check. */
 static const AtDescriptor_t mqtt = {"AT+MQTTSTATE=%s", 2000, 0, mqtt_info, NULL};
+
 /** Registration status check. */
 static const AtDescriptor_t registration = {"AT+CEREG?", 2000, 0, registration_info, NULL};
+
 /** Signal check. */
 static const AtDescriptor_t signal_quality = {"AT+CSQ", 2000, 0, signal_info, NULL};
 

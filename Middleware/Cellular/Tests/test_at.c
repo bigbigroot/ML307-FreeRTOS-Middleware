@@ -1,7 +1,18 @@
-/** @file Direct parser scenarios unreachable through the public service. */
+/**
+ * @file test_at.c
+ * @brief Direct parser scenarios unreachable through the public service.
+ */
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                           Includes                                           */
+/* -------------------------------------------------------------------------------------------- */
 #include "at_engine.h"
 #include <assert.h>
 #include <string.h>
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                          Functions                                           */
+/* -------------------------------------------------------------------------------------------- */
 
 /** Count one dispatch of length borrowed data bytes in context. */
 static void count(const uint8_t *data, uint16_t length, void *context)
@@ -72,7 +83,8 @@ void test_at(void)
     /** Query requires an information line before OK. */
     static const AtDescriptor_t csq = {"AT+CSQ", 25, 0, signal_info, NULL};
     /** Connection also requires a matching asynchronous result. */
-    static const AtDescriptor_t conn = {"AT+MQTTCONN=0,\"%s\",8883,\"dev\"", 20, 50, NULL, connected};
+    static const AtDescriptor_t conn = {"AT+MQTTCONN=0,\"%s\",8883,\"dev\"", 20, 50, NULL,
+                                        connected};
     unsigned rssi = 0;
     assert(at_begin(&at, &csq, &rssi, 0, NULL, 0));
     assert(!at_begin(&at, &csq, &rssi, 0, NULL, 0));

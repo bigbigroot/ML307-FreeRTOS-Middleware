@@ -1,7 +1,18 @@
-/** @file ML307 direct notification decoder. Lengths count decoded bytes pending board capture. */
+/**
+ * @file ml307_rx.c
+ * @brief ML307 direct notification decoder. Lengths count decoded bytes pending board capture.
+ */
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                           Includes                                           */
+/* -------------------------------------------------------------------------------------------- */
 #include "ml307_rx.h"
 #include "ml307_session.h"
 #include <string.h>
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                          Functions                                           */
+/* -------------------------------------------------------------------------------------------- */
 
 /** Check header fields in owner before streaming. @return True at the payload delimiter. */
 bool ml307_rx_begin(const char *header, void *owner)
@@ -38,10 +49,10 @@ bool ml307_rx_begin(const char *header, void *owner)
         rx->ambiguous = false;
     }
     rx->ambiguous = rx->ambiguous || (size != total && mid == 0);
-    rx->invalid = rx->ambiguous || !match || total <= 0 || total > (int)sizeof rx->bytes ||
-                  !size || size > total - rx->used ||
-                  (rx->used && (rx->connection != connection || rx->mid != mid ||
-                                rx->total != total));
+    rx->invalid =
+        rx->ambiguous || !match || total <= 0 || total > (int)sizeof rx->bytes || !size ||
+        size > total - rx->used ||
+        (rx->used && (rx->connection != connection || rx->mid != mid || rx->total != total));
     rx->mid = (uint16_t)mid;
     rx->limit = (uint16_t)(rx->used + size);
     rx->connection = connection;

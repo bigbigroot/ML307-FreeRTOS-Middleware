@@ -1,7 +1,18 @@
-/** @file MQTT session transcripts at the public service boundary. */
+/**
+ * @file test_session.c
+ * @brief MQTT session transcripts at the public service boundary.
+ */
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                           Includes                                           */
+/* -------------------------------------------------------------------------------------------- */
 #include "fake.h"
 #include <assert.h>
 #include <string.h>
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                          Functions                                           */
+/* -------------------------------------------------------------------------------------------- */
 
 /** Stop a test session and reset the host fixture. */
 static void stop(void)
@@ -52,6 +63,7 @@ void fake_online(uint32_t id)
     assert(fake.events[0].request_id == id && fake.events[0].result == CELLULAR_OK);
     assert(fake.events[1].type == CELLULAR_EVT_ONLINE);
 }
+
 /** V14 require a verified TLS profile before issuing credentials. */
 void test_session(void)
 {
@@ -94,13 +106,10 @@ void test_session(void)
 /** Continue configuration on index after the version command, returning grant code. */
 static void retry(char index, const char *grant)
 {
-    char settings[][64] =
-    {
-        "AT+MQTTCFG=\"cid\",0,1\r", "AT+MQTTCFG=\"ssl\",0,1,0\r",
-        "AT+MQTTCFG=\"keepalive\",0,120\r", "AT+MQTTCFG=\"clean\",0,1\r",
-        "AT+MQTTCFG=\"retrans\",0,20,0\r", "AT+MQTTCFG=\"reconn\",0,0,20,0\r",
-        "AT+MQTTCFG=\"encoding\",0,1,1\r", "AT+MQTTCFG=\"cached\",0,0\r"
-    };
+    char settings[][64] = {"AT+MQTTCFG=\"cid\",0,1\r",         "AT+MQTTCFG=\"ssl\",0,1,0\r",
+                           "AT+MQTTCFG=\"keepalive\",0,120\r", "AT+MQTTCFG=\"clean\",0,1\r",
+                           "AT+MQTTCFG=\"retrans\",0,20,0\r",  "AT+MQTTCFG=\"reconn\",0,0,20,0\r",
+                           "AT+MQTTCFG=\"encoding\",0,1,1\r",  "AT+MQTTCFG=\"cached\",0,0\r"};
     for (unsigned i = 0; i < sizeof settings / sizeof settings[0]; ++i)
     {
         strchr(settings[i], ',')[1] = index;
@@ -175,7 +184,8 @@ void test_lifecycle(void)
     cellular_process();
     assert(fake.count == 9 && fake.events[8].type == CELLULAR_EVT_OFFLINE);
     fake_exchange("AT+CEREG?\r", "+CEREG: 1,1\r\nOK\r\n");
-    assert(fake.device_locked && fake.disabled_ports == 0x82 && !fake.allowed_ports && fake.restores == 1);
+    assert(fake.device_locked && fake.disabled_ports == 0x82 && !fake.allowed_ports &&
+           fake.restores == 1);
     stop();
 
     fake_online(52);

@@ -1,4 +1,11 @@
-/** @file V09, V13 and V18 at the public service and virtual UART boundary. */
+/**
+ * @file test_stop.c
+ * @brief V09, V13 and V18 at the public service and virtual UART boundary.
+ */
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                           Includes                                           */
+/* -------------------------------------------------------------------------------------------- */
 #include "fake.h"
 #include <assert.h>
 #include <pthread.h>
@@ -6,6 +13,10 @@
 #include <string.h>
 
 #define TOPIC "/v1/device/dev/tx"
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                          Functions                                           */
+/* -------------------------------------------------------------------------------------------- */
 
 /** Fill all four slots, then stop while waiting for a QoS 1 acknowledgement. */
 void test_stop(void)
@@ -36,8 +47,8 @@ void test_stop(void)
         {
             assert(e.request_id >= 1 && e.request_id <= 4 && !(mask & (1U << e.request_id)));
             mask |= 1U << e.request_id;
-            assert(e.result == (e.request_id == 1 ? CELLULAR_ERR_DELIVERY_UNKNOWN :
-                                                   CELLULAR_ERR_CANCELLED));
+            assert(e.result ==
+                   (e.request_id == 1 ? CELLULAR_ERR_DELIVERY_UNKNOWN : CELLULAR_ERR_CANCELLED));
             assert(e.stage == (e.request_id == 1 ? CELL_MODEM_ACCEPTED : CELL_ACCEPTED));
         }
     }
@@ -86,7 +97,6 @@ void test_forced_stop(void)
     fake_finish_stop();
     fake = (Fake_t){0};
 }
-
 
 /** Shared monitor fixture. */
 typedef struct
@@ -139,7 +149,8 @@ void test_health(void)
     CellularStatistics_t stats;
     assert(cellular_get_statistics(&stats) == CELLULAR_OK && stats.last_progress_tick == fake.now);
     fake.now += 500;
-    assert(cellular_get_statistics(&stats) == CELLULAR_OK && fake.now - stats.last_progress_tick >= 500);
+    assert(cellular_get_statistics(&stats) == CELLULAR_OK &&
+           fake.now - stats.last_progress_tick >= 500);
     fake.booting = false;
     assert(cellular_process() == 32);
     for (unsigned i = 0; i < 100; ++i)

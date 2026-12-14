@@ -1,6 +1,17 @@
-/** @file ML307 boot through a usable IPv4 data context (R5 §§3,6–8,10). */
+/**
+ * @file ml307_network.c
+ * @brief ML307 boot through a usable IPv4 data context (R5 §§3,6–8,10).
+ */
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                           Includes                                           */
+/* -------------------------------------------------------------------------------------------- */
 #include "ml307_network.h"
 #include <string.h>
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                          Functions                                           */
+/* -------------------------------------------------------------------------------------------- */
 
 /** Save a bounded identity line in net context. @return True if line is relevant. */
 static bool identity(const char *line, void *context)
@@ -171,8 +182,9 @@ static bool info(const char *line, void *context)
     {
         return false;
     }
-    const char *prefix = net->step == NET_APN ? "+CGDCONT: " :
-                         net->step == NET_ACTIVE ? "+CGACT: " : "+CGPADDR: ";
+    const char *prefix = net->step == NET_APN      ? "+CGDCONT: "
+                         : net->step == NET_ACTIVE ? "+CGACT: "
+                                                   : "+CGPADDR: ";
     size_t n = strlen(prefix);
     if (strncmp(line, prefix, n))
     {
@@ -198,8 +210,7 @@ static bool info(const char *line, void *context)
 }
 
 /** Static descriptors indexed by the current network step. */
-static const AtDescriptor_t commands[] =
-{
+static const AtDescriptor_t commands[] = {
     [NET_ECHO] = {"ATE0", 1000, 0, NULL, NULL},
     [NET_ERRORS] = {"AT+CMEE=2", 1000, 0, NULL, NULL},
     [NET_MODEL] = {"ATI", 1000, 0, identity, NULL},
@@ -211,8 +222,7 @@ static const AtDescriptor_t commands[] =
     [NET_SIGNAL] = {"AT+CSQ", 2000, 0, info, NULL},
     [NET_APN] = {"AT+CGDCONT?", 5000, 0, info, NULL},
     [NET_ACTIVE] = {"AT+CGACT?", 5000, 0, info, NULL},
-    [NET_ADDRESS] = {"AT+CGPADDR=" CFG_CELLULAR_CID, 5000, 0, info, NULL}
-};
+    [NET_ADDRESS] = {"AT+CGPADDR=" CFG_CELLULAR_CID, 5000, 0, info, NULL}};
 
 /** Start net's next eligible command on at at time now. */
 void ml307_schedule(Ml307Network_t *net, AtEngine_t *at, uint32_t now)
@@ -242,19 +252,21 @@ CellularError_t ml307_result(Ml307Network_t *net, AtResult_t result, uint32_t no
         }
         status->error_state = status->state;
         status->raw_error = net->reason;
-        status->last_error = step < NET_SIM ? CELLULAR_ERR_AT_RESPONSE :
-                             step == NET_SIM ? CELLULAR_ERR_SIM : CELLULAR_ERR_NETWORK;
+        status->last_error = step < NET_SIM    ? CELLULAR_ERR_AT_RESPONSE
+                             : step == NET_SIM ? CELLULAR_ERR_SIM
+                                               : CELLULAR_ERR_NETWORK;
         return status->last_error;
     }
     net->delay = 0;
     ++net->step;
-    status->state = net->step < NET_SIM ? CELL_BOOT :
-                    net->step == NET_SIM ? CELL_SIM :
-                    net->step == NET_READY ? CELL_DATA_READY : CELL_REGISTER;
+    status->state = net->step < NET_SIM      ? CELL_BOOT
+                    : net->step == NET_SIM   ? CELL_SIM
+                    : net->step == NET_READY ? CELL_DATA_READY
+                                             : CELL_REGISTER;
     if (step >= NET_REGISTRATION)
     {
-        status->network_status = net->step == NET_READY ? CELL_NETWORK_DATA_READY :
-                                                         CELL_NETWORK_REGISTERED;
+        status->network_status =
+            net->step == NET_READY ? CELL_NETWORK_DATA_READY : CELL_NETWORK_REGISTERED;
         status->signal_quality = net->signal;
     }
     return CELLULAR_OK;

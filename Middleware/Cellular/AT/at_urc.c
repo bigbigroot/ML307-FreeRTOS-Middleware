@@ -1,6 +1,17 @@
-/** @file Immutable longest-prefix-first routing. */
+/**
+ * @file at_urc.c
+ * @brief Immutable longest-prefix-first routing.
+ */
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                           Includes                                           */
+/* -------------------------------------------------------------------------------------------- */
 #include "at_engine.h"
 #include <string.h>
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                          Functions                                           */
+/* -------------------------------------------------------------------------------------------- */
 
 /** Register component-owned node in at. @return True only on successful insertion. */
 bool at_register(AtEngine_t *at, AtUrcNode_t *node)

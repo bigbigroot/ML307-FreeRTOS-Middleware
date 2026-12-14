@@ -1,4 +1,11 @@
-/** @file Single-worker service, with synchronized requests and snapshots. */
+/**
+ * @file cellular.c
+ * @brief Single-worker service, with synchronized requests and snapshots.
+ */
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                           Includes                                           */
+/* -------------------------------------------------------------------------------------------- */
 #include "cellular_port.h"
 #include "at_engine.h"
 #include "../Modem/ML307/ml307_network.h"
@@ -18,6 +25,10 @@
 #ifndef CFG_CELLULAR_INIT_TIMEOUT_MS
 #define CFG_CELLULAR_INIT_TIMEOUT_MS 30000U
 #endif
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                            Types                                             */
+/* -------------------------------------------------------------------------------------------- */
 
 /** All mutable state for the platform communication task. */
 typedef struct
@@ -48,6 +59,10 @@ typedef struct
 
 /** One process-wide service initialized before starting tasks. */
 static CellularContext_t service;
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                          Functions                                           */
+/* -------------------------------------------------------------------------------------------- */
 
 /** Observe basic ML307 CEREG notification data of length bytes for service context. */
 static void registration(const uint8_t *data, uint16_t length, void *context)
@@ -108,8 +123,10 @@ static void mqtt_urc(const uint8_t *data, uint16_t length, void *context)
         }
         else if (ml307_rx_end(&c->rx, c->session.connection))
         {
-            CellularEvent_t event = {.type = CELLULAR_EVT_MESSAGE, .topic = c->rx_topic,
-                                     .payload = c->rx.bytes, .length = c->rx.total};
+            CellularEvent_t event = {.type = CELLULAR_EVT_MESSAGE,
+                                     .topic = c->rx_topic,
+                                     .payload = c->rx.bytes,
+                                     .length = c->rx.total};
             c->cb(&event, c->context);
         }
         if (c->rx.invalid)
@@ -146,8 +163,8 @@ static bool device_topic(const char *topic, const char *client, const char *suff
 }
 
 /** Copy configuration per cellular.h. @return Synchronous acceptance result. */
-CellularError_t cellular_init(const MqttConfig_t *cfg, const char *rx_topic,
-                              const char *tx_topic, CellularEventCallback_t cb, void *context)
+CellularError_t cellular_init(const MqttConfig_t *cfg, const char *rx_topic, const char *tx_topic,
+                              CellularEventCallback_t cb, void *context)
 {
     CellularContext_t *c = &service;
     if (c->cb)
@@ -161,8 +178,8 @@ CellularError_t cellular_init(const MqttConfig_t *cfg, const char *rx_topic,
     c->cfg = *cfg;
     c->rx_topic = rx_topic;
     c->tx_topic = tx_topic;
-    const char **fields[] = {&c->cfg.host, &c->cfg.client_id, &c->cfg.username,
-                             &c->cfg.password, &c->rx_topic, &c->tx_topic};
+    const char **fields[] = {&c->cfg.host,     &c->cfg.client_id, &c->cfg.username,
+                             &c->cfg.password, &c->rx_topic,      &c->tx_topic};
     size_t used = 0;
     for (unsigned i = 0; i < sizeof fields / sizeof fields[0]; ++i)
     {
@@ -175,18 +192,15 @@ CellularError_t cellular_init(const MqttConfig_t *cfg, const char *rx_topic,
         *fields[i] = memcpy(c->strings + used, s, n);
         used += n;
     }
-    if (strpbrk(c->cfg.client_id, "/+#") ||
-        !device_topic(c->rx_topic, c->cfg.client_id, "/rx") ||
-        !device_topic(c->tx_topic, c->cfg.client_id, "/tx") ||
-        !ml307_config_fits(&c->cfg))
+    if (strpbrk(c->cfg.client_id, "/+#") || !device_topic(c->rx_topic, c->cfg.client_id, "/rx") ||
+        !device_topic(c->tx_topic, c->cfg.client_id, "/tx") || !ml307_config_fits(&c->cfg))
     {
         return CELLULAR_ERR_INVALID_PARAM;
     }
     c->registration = (AtUrcNode_t){"+CEREG:", registration, c, NULL};
     c->at.error_code = ml307_error_code;
     c->mqtt = (AtUrcNode_t){ML307_MQTT_PREFIX, mqtt_urc, c, NULL};
-    if (!at_register(&c->at, &c->mqtt) ||
-        !at_register(&c->at, &c->registration))
+    if (!at_register(&c->at, &c->mqtt) || !at_register(&c->at, &c->registration))
     {
         return CELLULAR_ERR_INVALID_PARAM;
     }
@@ -321,10 +335,12 @@ CellularError_t cellular_get_statistics(CellularStatistics_t *out)
 }
 
 /** Deliver type and result for id through c outside the lock. */
-static void emit(CellularContext_t *c, CellularEventType_t type, uint32_t id, CellularError_t result)
+static void emit(CellularContext_t *c, CellularEventType_t type, uint32_t id,
+                 CellularError_t result)
 {
     CellularEvent_t event = {.type = type, .request_id = id, .result = result};
-    if (type == CELLULAR_EVT_ERROR || (type == CELLULAR_EVT_OFFLINE && result != CELLULAR_ERR_CANCELLED))
+    if (type == CELLULAR_EVT_ERROR ||
+        (type == CELLULAR_EVT_OFFLINE && result != CELLULAR_ERR_CANCELLED))
     {
         event.raw_error = c->status.raw_error;
         event.error_state = c->status.error_state;
@@ -337,8 +353,11 @@ static void emit(CellularContext_t *c, CellularEventType_t type, uint32_t id, Ce
 static void publish_done(CellularContext_t *c, CellularError_t cause, int32_t raw)
 {
     Ml307Publish_t *tx = &c->tx;
-    CellularEvent_t event = {.type = CELLULAR_EVT_PUBLISH_DONE, .request_id = tx->slot->id,
-                             .result = cause, .stage = CELL_ACCEPTED, .raw_error = raw};
+    CellularEvent_t event = {.type = CELLULAR_EVT_PUBLISH_DONE,
+                             .request_id = tx->slot->id,
+                             .result = cause,
+                             .stage = CELL_ACCEPTED,
+                             .raw_error = raw};
     if (cause == CELLULAR_OK)
     {
         event.stage = tx->slot->qos ? CELL_BROKER_ACKED : CELL_MODEM_ACCEPTED;
@@ -385,11 +404,10 @@ static void drain_publish(CellularContext_t *c, CellularError_t result)
 static void schedule_publish(CellularContext_t *c, uint32_t now)
 {
     cellular_port.lock();
-    const PublishSlot_t *slot = !c->stop_id && c->status.state == CELL_ONLINE ?
-                                pool_next(&c->pool) : NULL;
+    const PublishSlot_t *slot =
+        !c->stop_id && c->status.state == CELL_ONLINE ? pool_next(&c->pool) : NULL;
     cellular_port.unlock();
-    if (slot && !ml307_publish_begin(&c->tx, slot, c->session.connection,
-                                      c->tx_topic, &c->at, now))
+    if (slot && !ml307_publish_begin(&c->tx, slot, c->session.connection, c->tx_topic, &c->at, now))
     {
         publish_done(c, CELLULAR_ERR_INVALID_PARAM, 0);
     }
@@ -464,8 +482,8 @@ static void feed_lines(CellularContext_t *c, const uint8_t *bytes, uint16_t n)
             complete_command(c, at_poll(at, now), now);
         }
         else if (at->descriptor && at->result == AT_SUCCESS && c->tx.slot &&
-            c->status.state == CELL_ONLINE && c->session.connection == c->tx.connection &&
-            wire_idle(&c->wire, cellular_port.uart))
+                 c->status.state == CELL_ONLINE && c->session.connection == c->tx.connection &&
+                 wire_idle(&c->wire, cellular_port.uart))
         {
             at_poll(at, cellular_port.clock->get_time_ms());
             publish_done(c, CELLULAR_OK, 0);
@@ -483,8 +501,8 @@ static AtResult_t pump_at(CellularContext_t *c)
     if (!w->errors && at->descriptor && !at->sent)
     {
         uint16_t length = (uint16_t)strlen(at->command);
-        AtTransportStatus_t tx = wire_write(w, cellular_port.uart,
-                                            (const uint8_t *)at->command, length);
+        AtTransportStatus_t tx =
+            wire_write(w, cellular_port.uart, (const uint8_t *)at->command, length);
         if (tx == AT_TRANSPORT_ERROR)
         {
             w->errors = AT_UART_ERROR;
@@ -537,8 +555,9 @@ static AtResult_t pump_at(CellularContext_t *c)
     }
     if (w->errors || at->damaged)
     {
-        w->fault = (w->errors & AT_UART_OVERFLOW) ? CELLULAR_ERR_RX_OVERFLOW :
-                   w->errors ? CELLULAR_ERR_UART : CELLULAR_ERR_AT_RESPONSE;
+        w->fault = (w->errors & AT_UART_OVERFLOW) ? CELLULAR_ERR_RX_OVERFLOW
+                   : w->errors                    ? CELLULAR_ERR_UART
+                                                  : CELLULAR_ERR_AT_RESPONSE;
         return AT_FAULT;
     }
     uint32_t now = cellular_port.clock->get_time_ms();
@@ -575,8 +594,8 @@ static bool probe_info(const char *line, void *context)
 static AtTransportStatus_t release_tx(CellularContext_t *c)
 {
     bool isolated = c->wire.isolated;
-    AtTransportStatus_t result = wire_abort(&c->wire, cellular_port.uart,
-                                             cellular_port.clock->get_time_ms());
+    AtTransportStatus_t result =
+        wire_abort(&c->wire, cellular_port.uart, cellular_port.clock->get_time_ms());
     if (result == AT_TRANSPORT_ERROR && !isolated)
     {
         cellular_port.lock();
@@ -593,8 +612,9 @@ static AtTransportStatus_t release_tx(CellularContext_t *c)
 /** Record transport failure result and invalidate c's unfinished response. */
 static void lose_sync(CellularContext_t *c, AtResult_t result)
 {
-    CellularError_t error = result == AT_TIMEOUT ? CELLULAR_ERR_AT_TIMEOUT :
-                            result == AT_FAULT ? c->wire.fault : CELLULAR_ERR_AT_RESPONSE;
+    CellularError_t error = result == AT_TIMEOUT ? CELLULAR_ERR_AT_TIMEOUT
+                            : result == AT_FAULT ? c->wire.fault
+                                                 : CELLULAR_ERR_AT_RESPONSE;
     cellular_port.lock();
     c->status.error_state = c->status.state;
     c->status.state = CELL_BACKOFF;
@@ -756,8 +776,8 @@ static void process_stop(CellularContext_t *c, uint32_t start, uint32_t stop)
                 process_publish(c, result, now);
             }
         }
-        bool can_disconnect = c->session.connected && !c->wire.recovering &&
-                              !c->wire.pending && (!c->at.descriptor || c->at.ok);
+        bool can_disconnect = c->session.connected && !c->wire.recovering && !c->wire.pending &&
+                              (!c->at.descriptor || c->at.ok);
         cellular_port.lock();
         c->status.state = CELL_STOPPING;
         cellular_port.unlock();
@@ -791,8 +811,9 @@ static void process_stop(CellularContext_t *c, uint32_t start, uint32_t stop)
         if (result != AT_SUCCESS)
         {
             bool timeout = result == AT_TIMEOUT || result == AT_WAITING;
-            CellularError_t error = timeout ? CELLULAR_ERR_AT_TIMEOUT :
-                                    result == AT_FAULT ? c->wire.fault : CELLULAR_ERR_AT_RESPONSE;
+            CellularError_t error = timeout              ? CELLULAR_ERR_AT_TIMEOUT
+                                    : result == AT_FAULT ? c->wire.fault
+                                                         : CELLULAR_ERR_AT_RESPONSE;
             cellular_port.lock();
             c->status.error_state = CELL_STOPPING;
             c->status.last_error = error;
@@ -875,8 +896,7 @@ static void process_requests(CellularContext_t *c)
     }
     if (c->net.step == NET_SYNC && !c->at.descriptor)
     {
-        if (!cellular_port.modem->power_ready() ||
-            (uint32_t)(now - c->net.since) < c->net.delay)
+        if (!cellular_port.modem->power_ready() || (uint32_t)(now - c->net.since) < c->net.delay)
         {
             return;
         }
@@ -924,7 +944,8 @@ static void process_requests(CellularContext_t *c)
         }
     }
     ml307_schedule(&c->net, &c->at, now);
-    if (!c->at.descriptor && (c->status.state == CELL_CONNECT || c->status.state == CELL_SUBSCRIBE) &&
+    if (!c->at.descriptor &&
+        (c->status.state == CELL_CONNECT || c->status.state == CELL_SUBSCRIBE) &&
         !ml307_session_schedule(&c->session, &c->at, &c->cfg, c->rx_topic, now))
     {
         cellular_port.lock();

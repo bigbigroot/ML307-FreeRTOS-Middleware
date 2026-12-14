@@ -1,6 +1,17 @@
-/** @file Bounded publication admission and scheduling under the service lock. */
+/**
+ * @file publish_pool.c
+ * @brief Bounded publication admission and scheduling under the service lock.
+ */
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                           Includes                                           */
+/* -------------------------------------------------------------------------------------------- */
 #include "publish_pool.h"
 #include <string.h>
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                          Functions                                           */
+/* -------------------------------------------------------------------------------------------- */
 
 /** @return Whether id is reserved or admitted in pool. */
 bool pool_contains(const PublishPool_t *pool, uint32_t id)
@@ -34,7 +45,8 @@ PublishSlot_t *pool_reserve(PublishPool_t *pool, uint32_t id, CellularPriority_t
         }
     }
     if (used == CFG_CELLULAR_TX_SLOTS ||
-        (priority != CELL_HIGH && ordinary == CFG_CELLULAR_TX_SLOTS - CFG_CELLULAR_TX_HIGH_RESERVED))
+        (priority != CELL_HIGH &&
+         ordinary == CFG_CELLULAR_TX_SLOTS - CFG_CELLULAR_TX_HIGH_RESERVED))
     {
         return NULL;
     }
@@ -66,7 +78,7 @@ bool pool_commit(PublishPool_t *pool, PublishSlot_t *slot, bool online)
 /** @return Next FIFO publication in pool under 4:2:1 rotation, or NULL. */
 const PublishSlot_t *pool_next(PublishPool_t *pool)
 {
-    const uint8_t turns[] = {CELL_HIGH, CELL_HIGH, CELL_HIGH, CELL_HIGH,
+    const uint8_t turns[] = {CELL_HIGH,   CELL_HIGH,   CELL_HIGH, CELL_HIGH,
                              CELL_NORMAL, CELL_NORMAL, CELL_LOW};
     for (unsigned n = 0; pool->count && n < sizeof turns; ++n)
     {
@@ -134,10 +146,11 @@ unsigned pool_drain(PublishPool_t *pool, CellularEvent_t *events, CellularError_
         bool cancelled = pool->state[index] == SLOT_CANCELLED;
         if (cancelled || result != CELLULAR_OK)
         {
-            events[count++] = (CellularEvent_t){.type = CELLULAR_EVT_PUBLISH_DONE,
-                                                .request_id = pool->slots[index].id,
-                                                .stage = CELL_ACCEPTED,
-                                                .result = cancelled ? CELLULAR_ERR_CANCELLED : result};
+            events[count++] =
+                (CellularEvent_t){.type = CELLULAR_EVT_PUBLISH_DONE,
+                                  .request_id = pool->slots[index].id,
+                                  .stage = CELL_ACCEPTED,
+                                  .result = cancelled ? CELLULAR_ERR_CANCELLED : result};
             pool->slots[index].id = 0;
             pool->state[index] = SLOT_FREE;
         }

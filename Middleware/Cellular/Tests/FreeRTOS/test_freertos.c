@@ -1,4 +1,11 @@
-/** @file Verify the Port using a deterministic FreeRTOS kernel fixture. */
+/**
+ * @file test_freertos.c
+ * @brief Verify the Port using a deterministic FreeRTOS kernel fixture.
+ */
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                           Includes                                           */
+/* -------------------------------------------------------------------------------------------- */
 #include "task.h"
 #include "cellular_port_freertos.h"
 #include "cellular_port.h"
@@ -7,8 +14,13 @@
 
 /** Trap the fake scheduler after one loop with backlog and one timed wait. */
 static jmp_buf finished;
+
 /** Number of completed worker passes during the loop check. */
 static unsigned passes;
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                          Functions                                           */
+/* -------------------------------------------------------------------------------------------- */
 
 /** Simulate the core's scheduling advice. @return Zero then 10 milliseconds. */
 uint32_t cellular_process(void)
@@ -28,6 +40,7 @@ TickType_t xTaskGetTickCount(void)
 
 /** Pending notification word owned by the simulated scheduler. */
 static uint32_t pending;
+
 /** Last timeout requested from the scheduler. */
 static TickType_t wait_ticks;
 
@@ -47,7 +60,7 @@ BaseType_t xTaskNotify(TaskHandle_t task, uint32_t bits, eNotifyAction action)
 
 /** Notify task with bits and action, setting woken. @return pdTRUE. */
 BaseType_t xTaskNotifyFromISR(TaskHandle_t task, uint32_t bits, eNotifyAction action,
-                             BaseType_t *woken)
+                              BaseType_t *woken)
 {
     *woken = pdTRUE;
     return xTaskNotify(task, bits, action);

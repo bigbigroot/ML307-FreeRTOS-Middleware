@@ -1,9 +1,20 @@
-/** @file Batch-specific driver ownership, bounded cancellation and isolation. */
+/**
+ * @file at_wire.c
+ * @brief Batch-specific driver ownership, bounded cancellation and isolation.
+ */
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                           Includes                                           */
+/* -------------------------------------------------------------------------------------------- */
 #include "at_wire.h"
 
+/* -------------------------------------------------------------------------------------------- */
+/*                                          Functions                                           */
+/* -------------------------------------------------------------------------------------------- */
+
 /** Submit data of length bytes to uart if w is free. @return Admission status. */
-AtTransportStatus_t wire_write(AtWire_t *w, const AtTransport_t *uart,
-                               const uint8_t *data, uint16_t length)
+AtTransportStatus_t wire_write(AtWire_t *w, const AtTransport_t *uart, const uint8_t *data,
+                               uint16_t length)
 {
     if (w->pending)
     {

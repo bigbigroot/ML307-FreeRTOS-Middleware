@@ -1,6 +1,12 @@
-/** @file FreeRTOS clock and task notification bridge.
+/**
+ * @file cellular_port_freertos.c
+ * @brief FreeRTOS clock and task notification bridge.
  * @ingroup cellular_freertos
  */
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                           Includes                                           */
+/* -------------------------------------------------------------------------------------------- */
 #include "cellular_port_freertos.h"
 #include "cellular_port.h"
 #include <stdbool.h>
@@ -9,6 +15,10 @@
 
 _Static_assert(sizeof(TickType_t) == sizeof(uint32_t), "Select 32-bit FreeRTOS ticks");
 _Static_assert(configTICK_RATE_HZ > 0, "Invalid FreeRTOS tick frequency");
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                          Functions                                           */
+/* -------------------------------------------------------------------------------------------- */
 
 /** Accumulate tick differences, preserving fractional milliseconds across wraps.
  * @return Milliseconds since the first call by the sole communication worker.

@@ -1,4 +1,11 @@
-/** @file ML307 MQTT configuration, connection and grant matching. */
+/**
+ * @file ml307_session.c
+ * @brief ML307 MQTT configuration, connection and grant matching.
+ */
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                           Includes                                           */
+/* -------------------------------------------------------------------------------------------- */
 #include "ml307_session.h"
 #include "ml307_network.h"
 #include "ml307_rx.h"
@@ -8,8 +15,22 @@
 /** Command indices for one clean session. */
 enum
 {
-    VERSION, CID, SSL, KEEPALIVE, CLEAN, RETRANS, RECONN, ENCODING, CACHED, CONNECT, SUBSCRIBE
+    VERSION,
+    CID,
+    SSL,
+    KEEPALIVE,
+    CLEAN,
+    RETRANS,
+    RECONN,
+    ENCODING,
+    CACHED,
+    CONNECT,
+    SUBSCRIBE
 };
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                          Functions                                           */
+/* -------------------------------------------------------------------------------------------- */
 
 /** Parse a decimal field from line, consuming delimiter. @return Value or -1. */
 int ml307_field(const char **line, char delimiter)
@@ -73,8 +94,9 @@ Ml307Notice_t ml307_notice(Ml307Session_t *session, const char *line, bool early
         }
         return ML307_NOTICE_HANDLED;
     }
-    return !strncmp(line, pub, sizeof pub - 1) || !strncmp(line, sub, sizeof sub - 1) ?
-           ML307_NOTICE_HANDLED : ML307_NOTICE_UNKNOWN;
+    return !strncmp(line, pub, sizeof pub - 1) || !strncmp(line, sub, sizeof sub - 1)
+               ? ML307_NOTICE_HANDLED
+               : ML307_NOTICE_UNKNOWN;
 }
 
 /** Accept one modem-assigned mid from line for session context. @return Match. */
@@ -126,8 +148,7 @@ static bool acknowledgement(const char *line, void *context)
 }
 
 /** R4 §3 configuration. Every setting must succeed before the authenticated command. */
-static const AtDescriptor_t commands[] =
-{
+static const AtDescriptor_t commands[] = {
     [VERSION] = {"AT+MQTTCFG=\"version\",%s,4", 2000, 0, NULL, NULL},
     [CID] = {"AT+MQTTCFG=\"cid\",%s," CFG_CELLULAR_CID, 2000, 0, NULL, NULL},
     [SSL] = {"AT+MQTTCFG=\"ssl\",%s,1,0", 2000, 0, NULL, NULL},
@@ -137,9 +158,9 @@ static const AtDescriptor_t commands[] =
     [RECONN] = {"AT+MQTTCFG=\"reconn\",%s,0,20,0", 2000, 0, NULL, NULL},
     [ENCODING] = {"AT+MQTTCFG=\"encoding\",%s,1,1", 2000, 0, NULL, NULL},
     [CACHED] = {"AT+MQTTCFG=\"cached\",%s,0", 2000, 0, NULL, NULL},
-    [CONNECT] = {"AT+MQTTCONN=%s,\"%s\",%s,\"%s\",\"%s\",\"%s\"", 5000, 30000, NULL, acknowledgement},
-    [SUBSCRIBE] = {"AT+MQTTSUB=%s,\"%s\",1", 5000, 10000, subscription_id, acknowledgement}
-};
+    [CONNECT] = {"AT+MQTTCONN=%s,\"%s\",%s,\"%s\",\"%s\",\"%s\"", 5000, 30000, NULL,
+                 acknowledgement},
+    [SUBSCRIBE] = {"AT+MQTTSUB=%s,\"%s\",1", 5000, 10000, subscription_id, acknowledgement}};
 
 /** Build s's next command on at using cfg, topic and now. @return True on admission. */
 bool ml307_session_schedule(Ml307Session_t *s, AtEngine_t *at, const MqttConfig_t *cfg,
@@ -170,8 +191,8 @@ bool ml307_session_schedule(Ml307Session_t *s, AtEngine_t *at, const MqttConfig_
 }
 
 /** Apply result to s and status at now. @return Diagnostic or OK. */
-CellularError_t ml307_session_result(Ml307Session_t *s, AtResult_t result,
-                                     CellularStatus_t *status, uint32_t now)
+CellularError_t ml307_session_result(Ml307Session_t *s, AtResult_t result, CellularStatus_t *status,
+                                     uint32_t now)
 {
     if (result != AT_SUCCESS || (s->step == CONNECT && s->reason != 0) ||
         (s->step == SUBSCRIBE && s->reason != 1))
@@ -179,10 +200,10 @@ CellularError_t ml307_session_result(Ml307Session_t *s, AtResult_t result,
         status->error_state = status->state;
         status->state = CELL_BACKOFF;
         status->raw_error = s->reason;
-        status->last_error = s->step == SSL ? CELLULAR_ERR_TLS :
-                             s->step == SUBSCRIBE ? CELLULAR_ERR_MQTT_SUBSCRIBE :
-                             s->step == CONNECT && s->reason == 3 ? CELLULAR_ERR_MQTT_AUTH :
-                             CELLULAR_ERR_MQTT_CONNECT;
+        status->last_error = s->step == SSL                         ? CELLULAR_ERR_TLS
+                             : s->step == SUBSCRIBE                 ? CELLULAR_ERR_MQTT_SUBSCRIBE
+                             : s->step == CONNECT && s->reason == 3 ? CELLULAR_ERR_MQTT_AUTH
+                                                                    : CELLULAR_ERR_MQTT_CONNECT;
         return status->last_error;
     }
     if (s->step == SUBSCRIBE)
@@ -216,10 +237,8 @@ static bool disconnected(const char *line, void *context)
 bool ml307_disconnect(Ml307Session_t *s, AtEngine_t *at, uint32_t now)
 {
     /** Bound both response and notification waits within the worker shutdown budget. */
-    static const AtDescriptor_t command =
-    {
-        "AT+MQTTDISC=%s", CFG_CELLULAR_STOP_MS, CFG_CELLULAR_STOP_MS, NULL, disconnected
-    };
+    static const AtDescriptor_t command = {"AT+MQTTDISC=%s", CFG_CELLULAR_STOP_MS,
+                                           CFG_CELLULAR_STOP_MS, NULL, disconnected};
     const char index[] = {(char)('0' + s->connection), 0};
     const char *args[] = {index};
     return at_begin(at, &command, s, now, args, 1);

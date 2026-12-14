@@ -1,8 +1,19 @@
-/** @file R4 §3.5 publish construction and response correlation. */
+/**
+ * @file ml307_publish.c
+ * @brief R4 §3.5 publish construction and response correlation.
+ */
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                           Includes                                           */
+/* -------------------------------------------------------------------------------------------- */
 #include "ml307_publish.h"
 #include "ml307_session.h"
 #include <stdio.h>
 #include <string.h>
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                          Functions                                           */
+/* -------------------------------------------------------------------------------------------- */
 
 /** Parse one matching +MQTTPUB line into publish context. @return Valid information. */
 static bool publish_info(const char *line, void *context)
@@ -50,11 +61,9 @@ bool ml307_publish_begin(Ml307Publish_t *tx, const PublishSlot_t *slot, uint8_t 
                          const char *topic, AtEngine_t *at, uint32_t now)
 {
     /** Initial PC fixture uses the number of HEX characters for msg_len. */
-    static const AtDescriptor_t command[] =
-    {
+    static const AtDescriptor_t command[] = {
         {"AT+MQTTPUB=%s,\"%s\",%s,0,0,%s", 5000, 0, publish_info, NULL},
-        {"AT+MQTTPUB=%s,\"%s\",%s,0,0,%s", 5000, 20000, publish_info, puback}
-    };
+        {"AT+MQTTPUB=%s,\"%s\",%s,0,0,%s", 5000, 20000, publish_info, puback}};
     char index[] = {(char)('0' + connection), 0};
     char length[6];
     snprintf(length, sizeof length, "%u", 2U * slot->length);

@@ -1,7 +1,18 @@
-/** @file Fault injection at the public service and Port boundaries. */
+/**
+ * @file test_recovery.c
+ * @brief Fault injection at the public service and Port boundaries.
+ */
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                           Includes                                           */
+/* -------------------------------------------------------------------------------------------- */
 #include "fake.h"
 #include <assert.h>
 #include <string.h>
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                          Functions                                           */
+/* -------------------------------------------------------------------------------------------- */
 
 /** Exercise transport faults with an initialized but stopped service. */
 void test_recovery(void)
@@ -40,8 +51,8 @@ void test_recovery(void)
     assert(cellular_stop(12) == CELLULAR_OK);
     cellular_process();
 
-    fake = (Fake_t){.hold = true, .abort_result = AT_TRANSPORT_ERROR,
-                    .rebuild_result = AT_TRANSPORT_ERROR};
+    fake = (Fake_t){
+        .hold = true, .abort_result = AT_TRANSPORT_ERROR, .rebuild_result = AT_TRANSPORT_ERROR};
     assert(cellular_start(13) == CELLULAR_OK);
     cellular_process();
     source = fake.source;
@@ -94,7 +105,8 @@ void test_recovery(void)
     fake_feed("bad\n+CEREG: 1\r\nOK\r\n");
     cellular_process();
     assert(cellular_get_status(&status) == CELLULAR_OK);
-    assert(status.network_status == CELL_NETWORK_UNKNOWN && status.last_error == CELLULAR_ERR_AT_RESPONSE);
+    assert(status.network_status == CELL_NETWORK_UNKNOWN &&
+           status.last_error == CELLULAR_ERR_AT_RESPONSE);
     cellular_process();
     fake_feed("+CSQ: 1,99\r\nOK\r\n");
     cellular_process();

@@ -1,7 +1,18 @@
-/** @file Boot and data-context acceptance at the public API and serial boundary. */
+/**
+ * @file test_network.c
+ * @brief Boot and data-context acceptance at the public API and serial boundary.
+ */
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                           Includes                                           */
+/* -------------------------------------------------------------------------------------------- */
 #include "fake.h"
 #include <assert.h>
 #include <string.h>
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                          Functions                                           */
+/* -------------------------------------------------------------------------------------------- */
 
 /** Wait one worker turn for command, clear capture, then inject response. */
 void fake_exchange(const char *command, const char *response)

@@ -1,4 +1,11 @@
-/** @file V08 and V09 at public request, callback and UART boundaries. */
+/**
+ * @file test_queue.c
+ * @brief V08 and V09 at public request, callback and UART boundaries.
+ */
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                           Includes                                           */
+/* -------------------------------------------------------------------------------------------- */
 #include "fake.h"
 #include <assert.h>
 #include <pthread.h>
@@ -6,6 +13,10 @@
 #include <string.h>
 
 #define TOPIC "/v1/device/dev/tx"
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                          Functions                                           */
+/* -------------------------------------------------------------------------------------------- */
 
 /** Publish id as one byte at priority and immediately overwrite the source. @return Admission. */
 static CellularError_t submit(uint8_t id, CellularPriority_t priority)
@@ -133,7 +144,8 @@ void test_queue(void)
         assert(terminals(i + 1, CELLULAR_ERR_OFFLINE) == (tasks[i].result == CELLULAR_OK));
     }
     assert(terminals(10, CELLULAR_ERR_NETWORK) == 1);
-    assert(!terminals(9, CELLULAR_OK) && !terminals(11, CELLULAR_OK) && !terminals(12, CELLULAR_OK));
+    assert(!terminals(9, CELLULAR_OK) && !terminals(11, CELLULAR_OK) &&
+           !terminals(12, CELLULAR_OK));
     fake = (Fake_t){0};
     fake_online(70);
     fake.after_unlock = shutdown_task;

@@ -1,10 +1,21 @@
-/** @file FreeRTOS adaptation for the single platform communication task.
+/**
+ * @file cellular_port_freertos.h
+ * @brief FreeRTOS adaptation for the single platform communication task.
  * @defgroup cellular_freertos Cellular FreeRTOS Port
  * @{
  */
+
 #ifndef CELLULAR_PORT_FREERTOS_H
 #define CELLULAR_PORT_FREERTOS_H
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                           Includes                                           */
+/* -------------------------------------------------------------------------------------------- */
 #include <stdint.h>
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                          Functions                                           */
+/* -------------------------------------------------------------------------------------------- */
 
 /** Sample only from the worker at least once per kernel tick counter wrap.
  * @return Wrapping milliseconds since the first sample.
@@ -25,18 +36,23 @@ enum
  * Reserve notification index zero for this worker's entire lifetime.
  */
 void cellular_freertos_bind(void);
+
 /** CellularPort_t wake hook for task-context requests, including stop. */
 void cellular_freertos_wake(void);
+
 /** Notify after publishing bytes, completion generations or latched errors.
  * @param bits Combination of PORT_WAKE_UART_* flags.
  */
 void cellular_freertos_notify_isr(uint32_t bits);
+
 /** Wait in the worker after checking all work sources.
  * @param wait_ms Minimum of the next deadline and monitor interval, zero if work remains.
  * @return Coalesced notification bits or zero on timeout.
  */
 uint32_t cellular_freertos_wait(uint32_t wait_ms);
+
 /** Run forever in the bound communication task after platform setup. */
 void cellular_freertos_run(void);
 #endif
+
 /** @} */

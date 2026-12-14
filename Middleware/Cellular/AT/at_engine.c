@@ -1,6 +1,17 @@
-/** @file Incremental CRLF framing and line dispatch. */
+/**
+ * @file at_engine.c
+ * @brief Incremental CRLF framing and line dispatch.
+ */
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                           Includes                                           */
+/* -------------------------------------------------------------------------------------------- */
 #include "at_engine.h"
 #include <string.h>
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                          Functions                                           */
+/* -------------------------------------------------------------------------------------------- */
 
 /** Match at's complete line. @return True for a recognized transaction line. */
 static bool response(AtEngine_t *at)

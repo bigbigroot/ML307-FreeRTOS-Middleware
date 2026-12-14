@@ -1,9 +1,20 @@
-/** @file Publish tests at the public API and UART boundary. */
+/**
+ * @file test_publish.c
+ * @brief Publish tests at the public API and UART boundary.
+ */
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                           Includes                                           */
+/* -------------------------------------------------------------------------------------------- */
 #include "fake.h"
 #include <assert.h>
 #include <string.h>
 
 #define TOPIC "/v1/device/dev/tx"
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                          Functions                                           */
+/* -------------------------------------------------------------------------------------------- */
 
 /** Verify a held UART segment against expected bytes at offset through length. */
 static void segment(const char *expected, unsigned offset, unsigned length)
@@ -29,8 +40,9 @@ static void vector(unsigned size, uint8_t qos, uint32_t id)
     assert(cellular_publish(TOPIC, source, size, qos, CELL_NORMAL, id) == CELLULAR_OK);
     memset(source, 0x55, size);
     fake.hold = true;
-    fake_exchange(size == 86 ? "AT+MQTTPUB=0,\"" TOPIC "\",0,0,0,172\r" :
-                               "AT+MQTTPUB=0,\"" TOPIC "\",1,0,0,514\r", "\r\n> ");
+    fake_exchange(size == 86 ? "AT+MQTTPUB=0,\"" TOPIC "\",0,0,0,172\r"
+                             : "AT+MQTTPUB=0,\"" TOPIC "\",1,0,0,514\r",
+                  "\r\n> ");
     assert(!fake.length);
     fake.done = fake.batch;
     cellular_process();

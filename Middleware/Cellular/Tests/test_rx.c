@@ -1,10 +1,21 @@
-/** @file MQTT direct receive transcripts at the application boundary. */
+/**
+ * @file test_rx.c
+ * @brief MQTT direct receive transcripts at the application boundary.
+ */
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                           Includes                                           */
+/* -------------------------------------------------------------------------------------------- */
 #include "fake.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
 
 #define RX "+MQTTURC: \"publish\",0,2,\"/v1/device/dev/rx\","
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                          Functions                                           */
+/* -------------------------------------------------------------------------------------------- */
 
 /** Send n sequential data bytes in one indication. */
 static void vector(unsigned n)
@@ -58,12 +69,12 @@ void test_rx(void)
     CellularStatistics_t before, after;
     assert(cellular_get_statistics(&before) == CELLULAR_OK);
     fake_feed(RX "1,1,FG\r\n" RX "1,1,F\r\n" RX "1,1,0011\r\n"
-              "+MQTTURC: \"publish\",0,2,\"/v1/device/dev/tx\",1,1,10\r\n"
-              "+MQTTURC: \"publish\",1,2,\"/v1/device/dev/rx\",1,1,20\r\n");
+                 "+MQTTURC: \"publish\",0,2,\"/v1/device/dev/tx\",1,1,10\r\n"
+                 "+MQTTURC: \"publish\",1,2,\"/v1/device/dev/rx\",1,1,20\r\n");
     cellular_process();
     fake_feed(RX "2,1,01\r\n"
-              "+MQTTURC: \"publish\",0,3,\"/v1/device/dev/rx\",2,1,02\r\n"
-              RX "2,1,03\r\n" RX "2,1,04\r\n");
+                 "+MQTTURC: \"publish\",0,3,\"/v1/device/dev/rx\",2,1,02\r\n" RX "2,1,03\r\n" RX
+                 "2,1,04\r\n");
     cellular_process();
     assert(fake.count == 7);
     fake_feed(RX "1,1,");

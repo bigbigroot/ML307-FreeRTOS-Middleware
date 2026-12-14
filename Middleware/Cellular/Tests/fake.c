@@ -1,16 +1,28 @@
-/** @file Deterministic host Port. */
+/**
+ * @file fake.c
+ * @brief Deterministic host Port.
+ */
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                           Includes                                           */
+/* -------------------------------------------------------------------------------------------- */
 #include "fake.h"
 #include <assert.h>
 #include <pthread.h>
+#include <string.h>
 
 /** Real mutual exclusion for racing task calls. */
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+
 /** Track lock ownership per task for callback assertions. */
 static _Thread_local bool locked;
-#include <string.h>
 
 /** Host fixture owned by the test runner. */
 Fake_t fake;
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                          Functions                                           */
+/* -------------------------------------------------------------------------------------------- */
 
 /** Advance input by appending transcript s to the ring. */
 void fake_feed(const char *s)
@@ -79,16 +91,19 @@ static uint32_t now(void)
 {
     return fake.now;
 }
+
 /** Set virtual module supply to on. */
 static void power(bool on)
 {
     fake.power = on;
 }
+
 /** Set virtual SIM supply to on. */
 static void sim(bool on)
 {
     fake.sim = on;
 }
+
 /** Detect accidental nested locks. */
 static void lock(void)
 {
@@ -96,6 +111,7 @@ static void lock(void)
     assert(!pthread_mutex_lock(&mutex));
     locked = true;
 }
+
 /** Release the virtual lock. */
 static void unlock(void)
 {
@@ -109,11 +125,13 @@ static void unlock(void)
         run();
     }
 }
+
 /** The test manually steps the worker. */
 static void wake(void)
 {
     assert(!locked);
 }
+
 /** Consume a matching batch. @return True when the driver has released memory. */
 static bool done(uint32_t batch)
 {
@@ -124,6 +142,7 @@ static bool done(uint32_t batch)
     fake.done = 0;
     return true;
 }
+
 /** Request cancellation of batch. @return Injected cancellation status. */
 static AtTransportStatus_t abort_tx(uint32_t batch)
 {
@@ -131,12 +150,14 @@ static AtTransportStatus_t abort_tx(uint32_t batch)
     ++fake.aborts;
     return fake.abort_result;
 }
+
 /** Reinitialize virtual UART. @return Injected rebuild status. */
 static AtTransportStatus_t rebuild(void)
 {
     ++fake.rebuilds;
     return fake.rebuild_result;
 }
+
 /** @return Injected UART error latch, cleared on read. */
 static uint32_t take_errors(void)
 {
@@ -144,28 +165,36 @@ static uint32_t take_errors(void)
     fake.errors = 0;
     return errors;
 }
+
 /** @return Number of bytes in the virtual RX ring. */
 static uint16_t available(void)
 {
     return (uint16_t)fake.used;
 }
+
 /** Inject virtual UART. */
-static const AtTransport_t uart = {transmit, receive, done, abort_tx, rebuild, take_errors, available};
+static const AtTransport_t uart = {transmit, receive,     done,     abort_tx,
+                                   rebuild,  take_errors, available};
+
 /** Inject wrapping clock. */
 static const AtClock_t timer = {now};
+
 /** @return Whether board-specific supply timing has completed. */
 static bool power_ready(void)
 {
     return !fake.booting;
 }
+
 /** Check expected broker host. @return Simulated profile provisioning result. */
 static int32_t verify_tls(const char *host)
 {
     assert(!strcmp(host, "broker"));
     return fake.tls_error;
 }
+
 /** Inject board controls. */
 static const ModemControl_t modem = {power, sim, power_ready, verify_tls};
+
 /** Bind the service to the host fixture. */
 const CellularPort_t cellular_port = {&uart, &timer, &modem, lock, unlock, wake};
 

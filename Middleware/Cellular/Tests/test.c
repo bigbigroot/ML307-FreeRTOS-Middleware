@@ -1,25 +1,44 @@
-/** @file Host tests at the service API and injected Port boundary. */
+/**
+ * @file test.c
+ * @brief Host tests at the service API and injected Port boundary.
+ */
+
+/* -------------------------------------------------------------------------------------------- */
+/*                                           Includes                                           */
+/* -------------------------------------------------------------------------------------------- */
 #include "cellular.h"
 #include "fake.h"
 #include <assert.h>
 #include <string.h>
 
+/* -------------------------------------------------------------------------------------------- */
+/*                                          Functions                                           */
+/* -------------------------------------------------------------------------------------------- */
+
 /** Check concurrent publication and cancellation. */
 void test_queue(void);
+
 /** Check orderly and forced shutdown. */
 void test_stop(void);
+
 /** Check isolated TX storage on restart. */
 void test_forced_stop(void);
+
 /** Check health during prolonged offline operation. */
 void test_health(void);
+
 /** Check delivery evidence pending at shutdown. */
 void test_stop_ack(void);
+
 /** Check AT behaviour outside the public service. */
 void test_at(void);
+
 /** Check streamed downstream notifications. */
 void test_rx(void);
+
 /** Validate V05, V11 and V12. */
 void test_recovery(void);
+
 /** Check bounded startup and recovery. */
 void test_lifecycle(void);
 
@@ -30,7 +49,8 @@ int main(void)
     MqttConfig_t cfg = {"broker", "dev", "user", "secret", 8883, 120, true, true};
     assert(cellular_init(&cfg, "/v1/device/other/rx", "/v1/device/dev/tx", record, &fake) ==
            CELLULAR_ERR_INVALID_PARAM);
-    assert(cellular_init(&cfg, "/v1/device/dev/rx", "/v1/device/dev/tx", record, &fake) == CELLULAR_OK);
+    assert(cellular_init(&cfg, "/v1/device/dev/rx", "/v1/device/dev/tx", record, &fake) ==
+           CELLULAR_OK);
     for (unsigned i = 0; i < 2; ++i)
     {
         assert(cellular_start(1) == CELLULAR_OK);
