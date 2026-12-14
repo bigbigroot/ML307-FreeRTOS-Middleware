@@ -15,11 +15,10 @@ enum
     AT_UART_OVERFLOW = 1U, AT_UART_ERROR = 2U
 };
 
-/** Nonblocking UART, read returns bytes copied, write tags each segment by batch. */
+/** Nonblocking UART transmission, with each segment tagged by batch. */
 typedef struct
 {
     AtTransportStatus_t (*write)(const uint8_t *data, uint16_t length, uint32_t batch);
-    uint16_t (*read)(uint8_t *dst, uint16_t capacity);
     /** Consume the completion of batch only. True proves the source is released. */
     bool (*tx_done)(uint32_t batch);
     /** Request cancellation once. BUSY requires polling tx_done until the deadline. */
@@ -28,8 +27,6 @@ typedef struct
     AtTransportStatus_t (*rebuild)(void);
     /** Atomically return and clear the UART fault mask. */
     uint32_t (*take_errors)(void);
-    /** Current RX occupancy, a scheduling hint. Read still determines actual consumption. */
-    uint16_t (*available)(void);
 } AtTransport_t;
 
 /** Wrapping monotonic milliseconds. */
@@ -58,10 +55,24 @@ typedef struct
     void (*lock)(void);
     void (*unlock)(void);
     void (*wake)(void);
+    /** Enter a bounded RX critical section from the worker or UART producer.
+     * Own the required publication barriers. Return prior interrupt state.
+     */
+    uint32_t (*rx_lock)(void);
+    /** Leave the RX critical section and restore the saved state. */
+    void (*rx_unlock)(uint32_t state);
 } CellularPort_t;
 
 /** Link-time injection owned by the platform. */
 extern const CellularPort_t cellular_port;
+/** Copy as much of data as fits, from a single UART producer in ISR or task context.
+ * @param data Source borrowed until return. May be NULL for zero length.
+ * @param length Number of source bytes.
+ * @return Accepted prefix length. Short writes drop the suffix and latch overflow.
+ * The caller notifies the worker after publishing input, including short writes.
+ */
+uint16_t cellular_rx_feed(const uint8_t *data, uint16_t length);
+
 /** Execute one bounded iteration from the sole communication task.
  * @return Maximum wait in milliseconds, zero when work remains. */
 uint32_t cellular_process(void);

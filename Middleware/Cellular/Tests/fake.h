@@ -14,8 +14,8 @@ typedef struct
     bool hold;
     const uint8_t *source;
     AtTransportStatus_t abort_result, rebuild_result;
-    uint8_t tx[8192], rx[1024];
-    unsigned length, head, used, count;
+    uint8_t tx[8192];
+    unsigned length, count;
     CellularEvent_t events[64];
     uint8_t payloads[64][257];
 } Fake_t;
