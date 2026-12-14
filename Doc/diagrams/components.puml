@@ -14,9 +14,10 @@ package "通信中间件" {
   [通用 AT 引擎] as AT
   [增量解析与 URC 分发] as Parser
   [Port 传输与时基] as Port
+  [RX 环形缓冲区与错误锁存] as RX
   [Port 电源控制] as Power
 }
-[UART0 与 RX 环形缓冲区] as Uart
+[UART0 驱动] as Uart
 [FreeRTOS] as OS
 [GPIO] as IO
 App --> Charge : 命令与业务结果
@@ -28,7 +29,9 @@ Modem --> AT
 Modem --> Power
 AT --> Parser
 AT --> Port
-Port --> Uart
+Port --> Uart : TX
+Uart --> RX : cellular_rx_feed / cellular_rx_error
+RX --> AT : 通信任务分批读取
 Port --> OS
 Power --> IO
 @enduml
