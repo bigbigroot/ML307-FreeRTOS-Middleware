@@ -22,7 +22,7 @@ clang --target=arm-none-eabi -mcpu=cortex-m0plus -mthumb -ffreestanding -std=c11
 
 1. 将 [FreeRTOS 桥接文件](../Middleware/Cellular/Port/cellular_port_freertos.c) 加入工程。平台提供静态 `cellular_port`，其 `wake` 绑定 `cellular_freertos_wake`，时钟绑定 `cellular_freertos_time_ms`。时钟仅由通信任务采样，每个 tick 回绕周期至少一次。平台另提供短临界区、UART 与电源控制。
 2. 在常驻通信任务中调用一次 `cellular_freertos_bind()`，之后才开放请求和 UART 中断。该任务独占通知索引 0。普通请求和停止均通过 REQUEST 唤醒，任务检查实际停止请求。不得删除或更换任务。
-3. ISR 先调用 `cellular_rx_feed` 提交数据、调用 `cellular_rx_error` 报告硬件错误或记录 TX 完成批次，再调用 `cellular_freertos_notify_isr`。只在移植层允许的中断优先级调用。通知位可以合并，TX 批次由驱动保存，RX 字节由中间件保存，溢出时也须通知。
+3. ISR 先调用 `cellular_rx_feed` 提交数据、调用 `cellular_rx_error` 报告硬件错误或记录 TX 完成批次，再调用 `cellular_freertos_notify_isr`。只在移植层允许的中断优先级调用。板级绑定的 `rx_lock()` 和 `rx_unlock(state)` 须覆盖通信任务和唯一 UART 生产者，按调用上下文保护 RX 环及错误锁存，保证数据写入先于索引发布，并恢复进入前的中断状态。通知位可以合并，TX 批次由驱动保存，RX 字节由中间件保存，溢出时也须通知。
 4. 初始化后在该任务内调用 `cellular_freertos_run()` 常驻循环。每轮把 `cellular_process()` 返回的毫秒数传给 `cellular_freertos_wait()`，可处理积压时为零。中间件从内部 RX 环读取占用量。停止后保留任务。
 5. 外部监控任务周期读取 `cellular_get_statistics()`，用自身时钟判断 `worker_iterations` 持续不变的时长。系统期限应覆盖 `CFG_CELLULAR_HEALTH_MS`、tick 舍入、调度延迟和单轮处理开销。通信任务时钟仅用于诊断，卡死后这一时钟可能不再更新。
 

@@ -122,15 +122,8 @@ static AtTransportStatus_t rebuild(void)
     ++fake.rebuilds;
     return fake.rebuild_result;
 }
-/** @return Injected UART error latch, cleared on read. */
-static uint32_t take_errors(void)
-{
-    uint32_t errors = fake.errors;
-    fake.errors = 0;
-    return errors;
-}
 /** Inject virtual UART. */
-static const AtTransport_t uart = {transmit, done, abort_tx, rebuild, take_errors};
+static const AtTransport_t uart = {transmit, done, abort_tx, rebuild};
 /** Inject wrapping clock. */
 static const AtClock_t timer = {now};
 /** @return Whether board-specific supply timing has completed. */

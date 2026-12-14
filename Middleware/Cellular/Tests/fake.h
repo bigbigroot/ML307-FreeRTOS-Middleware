@@ -9,7 +9,7 @@ typedef struct
     bool device_locked;
     unsigned disabled_ports, restores, allowed_ports;
     bool power, sim, booting;
-    uint32_t now, batch, done, aborts, rebuilds, errors;
+    uint32_t now, batch, done, aborts, rebuilds;
     int32_t tls_error;
     bool hold;
     const uint8_t *source;
