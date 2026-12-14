@@ -28,7 +28,8 @@ static void direct_access(void)
     RingBuffer_t *ring = &storage.ring;
     ringbuffer_init(ring);
     assert(ringbuffer_read(ring, NULL, 0, STORAGE_SIZE) == 0);
-    assert(ringbuffer_write(ring, NULL, 0, STORAGE_SIZE) == 0);
+    uint16_t (*write_bytes)(RingBuffer_t *, uint8_t *, uint16_t, uint16_t) = ringbuffer_write;
+    assert(write_bytes(ring, NULL, 0, STORAGE_SIZE) == 0);
     assert(ringbuffer_is_empty(ring));
     assert(ringbuffer_try_to_write(ring, UINT16_MAX, STORAGE_SIZE) == CAPACITY);
 
@@ -43,12 +44,42 @@ static void direct_access(void)
     assert(ringbuffer_try_to_write(ring, 9, STORAGE_SIZE) == 1);
     *ringbuffer_write_ptr(ring) = 'n';
     assert(ringbuffer_write_index_shift(ring, 1, STORAGE_SIZE) == 1);
-    assert(ringbuffer_write(ring, (const uint8_t *)"opqrstuvwx", 10, STORAGE_SIZE) == 8);
+    static const uint8_t incoming[] = "opqrstuvwx";
+    assert(ringbuffer_write_const(ring, incoming, sizeof incoming - 1, STORAGE_SIZE) == 8);
     uint8_t result[CAPACITY];
     assert(ringbuffer_read(ring, result, sizeof result, STORAGE_SIZE) == CAPACITY);
     assert(!memcmp(result, "jklmnopqrstuv", CAPACITY));
     assert(ringbuffer_read_index_shift(ring, 1, STORAGE_SIZE) == 0);
     assert(ringbuffer_is_empty(ring));
+}
+
+/** Verify that a wrapped short write preserves existing bytes and the accepted prefix. */
+static void short_write(void)
+{
+    enum { RX_CAPACITY = 1024, RX_STORAGE_SIZE = sizeof(RingBuffer_t) + RX_CAPACITY + 1 };
+    union
+    {
+        RingBuffer_t ring;
+        uint8_t bytes[RX_STORAGE_SIZE];
+    } backing;
+    RingBuffer_t *ring = &backing.ring;
+    uint8_t queued[1000], incoming[50], output[RX_CAPACITY];
+    memset(queued, 0x7F, sizeof queued);
+    for (size_t i = 0; i < sizeof incoming; ++i)
+    {
+        incoming[i] = (uint8_t)(23U ^ i);
+    }
+
+    ringbuffer_init(ring);
+    assert(ringbuffer_write(ring, queued, 32, RX_STORAGE_SIZE) == 32);
+    assert(ringbuffer_read_index_shift(ring, 32, RX_STORAGE_SIZE) == 32);
+    assert(ringbuffer_write(ring, queued, sizeof queued, RX_STORAGE_SIZE) == sizeof queued);
+    assert(ringbuffer_write_const(ring, incoming, sizeof incoming, RX_STORAGE_SIZE) == 24);
+    assert(ringbuffer_write(ring, incoming, 1, RX_STORAGE_SIZE) == 0);
+    assert(ringbuffer_read(ring, output, sizeof output, RX_STORAGE_SIZE) == sizeof output);
+    assert(!memcmp(output, queued, sizeof queued));
+    assert(!memcmp(output + sizeof queued, incoming, 24));
+    assert(output[sizeof output - 1] == 0 && ringbuffer_is_empty(ring));
 }
 
 /** Compare public ring operations with a linear reference FIFO. */
@@ -93,6 +124,7 @@ static void compare_fifo(void)
 int main(void)
 {
     direct_access();
+    short_write();
     compare_fifo();
     return 0;
 }

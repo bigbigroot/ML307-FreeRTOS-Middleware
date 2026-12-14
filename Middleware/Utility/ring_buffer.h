@@ -9,8 +9,14 @@ extern "C" {
 #endif
 
 /** Aligned ring indexes followed by trailing byte storage.
- * Supply the total storage size (including both indexes and the reserved slot)
- * to each operation that takes size. The caller synchronizes shared access.
+ * Use caller-owned storage aligned to RingBuffer_t. Pass the same total
+ * size to every operation: sizeof(RingBuffer_t) + desired capacity + 1.
+ * The total must fit in uint16_t with at least one usable byte. Indexes
+ * are offsets into mem and wrap after the last slot. The caller owns
+ * synchronization and must hold it over direct pointer, span and shift calls.
+ * A borrowed pointer provides only the contiguous span reported by its
+ * try_to operation. After filling or consuming the span, advance the
+ * corresponding index by the number of bytes handled.
  */
 typedef struct
 {
@@ -74,9 +80,17 @@ uint16_t ringbuffer_try_to_write(RingBuffer_t *rb, uint16_t len, uint16_t size);
 /** @return Contiguous span up to len bytes readable from rb with total size. */
 uint16_t ringbuffer_try_to_read(RingBuffer_t *rb, uint16_t len, uint16_t size);
 
-/** Copy up to len bytes from data to rb with total size. @return Bytes written. */
-uint16_t ringbuffer_write(RingBuffer_t *rb, const uint8_t *data, uint16_t len, uint16_t size);
-/** Copy up to len bytes from rb with total size to data. @return Bytes read. */
+/** Copy up to len bytes from borrowed data into caller-owned rb. @return Bytes written. */
+uint16_t ringbuffer_write(RingBuffer_t *rb, uint8_t *data, uint16_t len, uint16_t size);
+/** Copy up to len bytes from read-only data to rb with total size.
+ * @param rb Caller-owned ring and its backing storage.
+ * @param data Borrowed source, valid for len bytes when len is nonzero.
+ * @param len Requested bytes.
+ * @param size Total backing storage size.
+ * @return Number of bytes copied and committed to the ring.
+ */
+uint16_t ringbuffer_write_const(RingBuffer_t *rb, const uint8_t *data, uint16_t len, uint16_t size);
+/** Copy up to len bytes from caller-owned rb to borrowed destination data. @return Bytes read. */
 uint16_t ringbuffer_read(RingBuffer_t *rb, uint8_t *data, uint16_t len, uint16_t size);
 
 /** Commit up to num bytes to rb with total size. @return Actual write index advance. */

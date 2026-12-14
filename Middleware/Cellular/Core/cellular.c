@@ -69,7 +69,7 @@ static bool rx_overflow;
 uint16_t cellular_rx_feed(const uint8_t *data, uint16_t length)
 {
     uint32_t state = cellular_port.rx_lock();
-    uint16_t accepted = ringbuffer_write(&uart_rx.ring, data, length, sizeof uart_rx.storage);
+    uint16_t accepted = ringbuffer_write_const(&uart_rx.ring, data, length, sizeof uart_rx.storage);
     if (accepted < length)
     {
         rx_overflow = true;
@@ -123,21 +123,31 @@ static void rx_collect_faults(CellularContext_t *c)
     }
 }
 
-/** Remove queued input and pending faults from the previous modem power cycle. */
-static void rx_clear(CellularContext_t *c)
+/** Discard queued UART input and faults in one RX critical section.
+ * @param overflow Receives the previous stream's overflow latch.
+ * @return Unread bytes removed from the ring.
+ */
+static uint16_t rx_discard(bool *overflow)
 {
     uint32_t state = cellular_port.rx_lock();
+    uint16_t discarded = ringbuffer_used(&uart_rx.ring, sizeof uart_rx.storage);
     ringbuffer_init(&uart_rx.ring);
-    bool overflow = rx_overflow;
+    *overflow = rx_overflow;
     rx_errors = 0;
     rx_overflow = false;
     cellular_port.rx_unlock(state);
-    if (overflow)
-    {
-        cellular_port.lock();
-        ++c->stats.rx_overflow_count;
-        cellular_port.unlock();
-    }
+    return discarded;
+}
+
+/** Remove input from the previous modem power cycle and account for its overflow. */
+static void rx_clear(CellularContext_t *c)
+{
+    bool overflow;
+    uint16_t discarded = rx_discard(&overflow);
+    cellular_port.lock();
+    c->stats.uart_rx_bytes += discarded;
+    c->stats.rx_overflow_count += overflow;
+    cellular_port.unlock();
 }
 
 /** Observe basic ML307 CEREG notification data of length bytes for service context. */
@@ -572,10 +582,21 @@ static AtResult_t pump_at(CellularContext_t *c)
     AtWire_t *w = &c->wire;
     w->errors = 0;
     w->fault = CELLULAR_OK;
-    rx_collect_faults(c);
+    bool sending_probe = w->recovering && at->descriptor && !at->sent;
+    if (!sending_probe)
+    {
+        rx_collect_faults(c);
+    }
     if (w->fault == CELLULAR_OK && !w->errors && at->descriptor && !at->sent)
     {
         uint16_t length = (uint16_t)strlen(at->command);
+        uint16_t discarded = 0;
+        bool overflow = false;
+        if (sending_probe)
+        {
+            /* Establish the RX boundary immediately before attempting TX admission. */
+            discarded = rx_discard(&overflow);
+        }
         AtTransportStatus_t tx = wire_write(w, cellular_port.uart,
                                             (const uint8_t *)at->command, length);
         if (tx == AT_TRANSPORT_ERROR)
@@ -585,9 +606,19 @@ static AtResult_t pump_at(CellularContext_t *c)
         if (tx == AT_TRANSPORT_OK)
         {
             at_sent(at);
+        }
+        if (tx == AT_TRANSPORT_OK || discarded || overflow)
+        {
             cellular_port.lock();
-            c->stats.uart_tx_bytes += length;
+            c->stats.uart_tx_bytes += tx == AT_TRANSPORT_OK ? length : 0;
+            c->stats.uart_rx_bytes += discarded;
+            c->stats.rx_overflow_count += overflow;
             cellular_port.unlock();
+        }
+        if (sending_probe && tx == AT_TRANSPORT_BUSY)
+        {
+            /* No probe was sent. Keep the deadline and establish a new boundary next time. */
+            return at_poll(at, cellular_port.clock->get_time_ms());
         }
     }
     const AtDescriptor_t *d = at->descriptor;
@@ -780,25 +811,6 @@ static void recover(CellularContext_t *c)
             }
             w->reset_due = false;
         }
-        /* Faults accumulated before the probe belong to the discarded stream. */
-        rx_collect_faults(c);
-        /* Discard pre-probe backlog, including replies accumulated during abort. */
-        uint8_t stale[64];
-        while (c->batches_left)
-        {
-            uint16_t n = rx_read(stale, sizeof stale);
-            if (!n)
-            {
-                break;
-            }
-            cellular_port.lock();
-            c->stats.uart_rx_bytes += n;
-            cellular_port.unlock();
-            if (!--c->batches_left)
-            {
-                return;
-            }
-        }
         if (w->reset_due)
         {
             w->reset_used = true;
@@ -814,15 +826,18 @@ static void recover(CellularContext_t *c)
             emit(c, CELLULAR_EVT_MODEM_RESET, 0, c->status.last_error);
             return;
         }
-        at_reset(&c->at);
-        at_begin(&c->at, &probe, c, cellular_port.clock->get_time_ms(), NULL, 0);
-        w->probing = true;
+        if (!c->at.descriptor)
+        {
+            at_reset(&c->at);
+            at_begin(&c->at, &probe, c, cellular_port.clock->get_time_ms(), NULL, 0);
+        }
     }
     c->at.suppress_urcs = true;
     AtResult_t result = pump_at(c);
     c->at.suppress_urcs = false;
     if (result == AT_WAITING)
     {
+        w->probing = c->at.sent;
         return;
     }
     w->probing = false;

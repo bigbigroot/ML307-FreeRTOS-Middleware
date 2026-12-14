@@ -10,14 +10,17 @@ Tx --> Response : 普通指令发送完成
 Response --> Async : OK 且还需异步结果
 Response --> Done : 同步结果齐全或明确失败
 Async --> Done : 匹配结果或明确拒绝
-Tx --> Abort : 发送超时
-Data --> Abort : 发送超时
-Abort --> Resync : 驱动已释放源缓冲区
-Prompt --> Resync : 提示超时
+Tx --> Abort : 发送超时或失步
+Data --> Abort : 发送超时或失步
+Abort --> Resync : 驱动已释放源缓冲区\n且可发送普通指令
+Prompt --> Abort : 提示超时或失步
 Response --> Resync : 超时或失步
-Async --> Resync : 结果超时
-Resync : 丢弃积压并隔离通知
+Async --> Resync : 结果超时或失步
+Resync : 提交探测前原子丢弃积压并隔离通知
 Resync : AT+CSQ 有效信息行及后续 OK
-Resync --> Done : 已恢复或转交模块重启一次
+Resync --> Done : 探测成功
+Abort --> Restart : 驱动已释放源缓冲区\n但数据输入可能未完成
+Resync --> Restart : 探测失败
+Restart --> Done : 本轮失步重启一次
 Done --> Idle : 一次性提交结果
 @enduml

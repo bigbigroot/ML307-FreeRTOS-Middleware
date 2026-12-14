@@ -13,10 +13,9 @@ void fake_exchange(const char *command, const char *response)
     cellular_process();
 }
 
-/** Start request id through identification with simulated ML307 firmware. */
-static void boot(uint32_t id)
+/** Drive identification with simulated ML307 firmware. */
+static void boot(void)
 {
-    assert(cellular_start(id) == CELLULAR_OK);
     fake_exchange("AT\r", "OK\r\n");
     fake_exchange("ATE0\r", "OK\r\n");
     fake_exchange("AT+CMEE=2\r", "OK\r\n");
@@ -36,7 +35,13 @@ static void data_context(void)
 /** Drive start id through the first usable data context. */
 void fake_data_ready(uint32_t id)
 {
-    boot(id);
+    assert(cellular_start(id) == CELLULAR_OK);
+    fake_resume_data();
+}
+
+void fake_resume_data(void)
+{
+    boot();
     fake_exchange("AT+CPIN?\r", "+CPIN: READY\r\nOK\r\n");
     fake_exchange("AT+CEREG=1\r", "OK\r\n");
     fake_exchange("AT+CEREG?\r", "+CEREG: 1,5\r\nOK\r\n");
@@ -70,7 +75,8 @@ void test_network(void)
 /** Exercise absent or locked SIM, denied registration and PDP recovery. */
 void test_access_faults(void)
 {
-    boot(13);
+    assert(cellular_start(13) == CELLULAR_OK);
+    boot();
     fake_exchange("AT+CPIN?\r", "+CGPADDR: 1,\"10.1.2.3\"\r\nOK\r\n");
     cellular_process();
     assert(!fake.count && !fake.length);

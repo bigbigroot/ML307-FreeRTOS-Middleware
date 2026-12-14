@@ -7,6 +7,8 @@
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 /** Track lock ownership per task for callback assertions. */
 static _Thread_local bool locked;
+/** Track RX critical section ownership on the caller thread. */
+static _Thread_local bool rx_locked;
 #include <string.h>
 
 /** Host fixture owned by the test runner. */
@@ -17,12 +19,19 @@ void fake_feed(const char *s)
 {
     size_t length = strlen(s);
     assert(length <= UINT16_MAX);
-    assert(cellular_rx_feed((const uint8_t *)s, (uint16_t)length) == length);
+    uint16_t accepted = cellular_rx_feed((const uint8_t *)s, (uint16_t)length);
+    assert(accepted == length);
 }
 
 /** Capture length bytes of data for batch. @return Whole segment accepted. */
 static AtTransportStatus_t transmit(const uint8_t *data, uint16_t length, uint32_t batch)
 {
+    assert(!rx_locked);
+    if (fake.busy_writes)
+    {
+        --fake.busy_writes;
+        return AT_TRANSPORT_BUSY;
+    }
     fake.batch = batch;
     fake.source = data;
     fake.done = fake.hold ? 0 : batch;
@@ -62,6 +71,13 @@ void record(const CellularEvent_t *event, void *context)
 /** @return Test-controlled milliseconds. */
 static uint32_t now(void)
 {
+    assert(!rx_locked);
+    if (fake.clock_hook && !--fake.clock_reads)
+    {
+        void (*run)(void) = fake.clock_hook;
+        fake.clock_hook = NULL;
+        run();
+    }
     return fake.now;
 }
 /** Set virtual module supply to on. */
@@ -78,7 +94,9 @@ static void sim(bool on)
 static void lock(void)
 {
     assert(!locked);
-    assert(!pthread_mutex_lock(&mutex));
+    int result = pthread_mutex_lock(&mutex);
+    assert(!result);
+    (void)result;
     locked = true;
 }
 /** Release the virtual lock. */
@@ -86,7 +104,9 @@ static void unlock(void)
 {
     assert(locked);
     locked = false;
-    assert(!pthread_mutex_unlock(&mutex));
+    int result = pthread_mutex_unlock(&mutex);
+    assert(!result);
+    (void)result;
     if (fake.after_unlock)
     {
         void (*run)(void) = fake.after_unlock;
@@ -145,7 +165,11 @@ static pthread_mutex_t rx_mutex = PTHREAD_MUTEX_INITIALIZER;
 /** Acquire the test RX guard. @return A dummy interrupt state. */
 static uint32_t lock_rx(void)
 {
-    assert(!pthread_mutex_lock(&rx_mutex));
+    assert(!rx_locked);
+    int result = pthread_mutex_lock(&rx_mutex);
+    assert(!result);
+    (void)result;
+    rx_locked = true;
     return 0;
 }
 
@@ -153,7 +177,11 @@ static uint32_t lock_rx(void)
 static void unlock_rx(uint32_t state)
 {
     (void)state;
-    assert(!pthread_mutex_unlock(&rx_mutex));
+    assert(rx_locked);
+    rx_locked = false;
+    int result = pthread_mutex_unlock(&rx_mutex);
+    assert(!result);
+    (void)result;
 }
 
 /** Bind the service to the host fixture. */

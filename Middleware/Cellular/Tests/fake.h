@@ -6,6 +6,9 @@
 typedef struct
 {
     void (*after_unlock)(void);
+    void (*clock_hook)(void); /**< One-shot injection on the selected clock read. */
+    unsigned clock_reads; /**< Reads remaining before invoking clock_hook. */
+    unsigned busy_writes; /**< Number of TX admission attempts to reject as busy. */
     bool device_locked;
     unsigned disabled_ports, restores, allowed_ports;
     bool power, sim, booting;
@@ -29,6 +32,8 @@ void record(const CellularEvent_t *event, void *context);
 void fake_exchange(const char *command, const char *response);
 /** Start request id and drive the modem through data activation. */
 void fake_data_ready(uint32_t id);
+/** Drive an existing start through boot and data activation after recovery. */
+void fake_resume_data(void);
 /** Check network access through public API. */
 void test_network(void);
 /** Check SIM, registration and PDP faults. */
@@ -37,6 +42,8 @@ void test_access_faults(void);
 void test_session(void);
 /** Start request id and reach online with connection zero. */
 void fake_online(uint32_t id);
+/** Drive an existing start back online through boot and subscription. */
+void fake_resume_online(char index);
 /** Verify publication admission, transport and delivery. */
 void test_publish(void);
 /** Feed a module response for connection zero with packet id 18798. */

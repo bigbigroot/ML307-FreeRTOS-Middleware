@@ -30,7 +30,7 @@ uint16_t ringbuffer_try_to_read(RingBuffer_t *rb, uint16_t len, uint16_t size)
     return minimum(tail, minimum(len, ringbuffer_used(rb, size)));
 }
 
-uint16_t ringbuffer_write(RingBuffer_t *rb, const uint8_t *data, uint16_t len, uint16_t size)
+uint16_t ringbuffer_write_const(RingBuffer_t *rb, const uint8_t *data, uint16_t len, uint16_t size)
 {
     uint16_t count = minimum(len, ringbuffer_unused(rb, size));
     if (count)
@@ -41,6 +41,11 @@ uint16_t ringbuffer_write(RingBuffer_t *rb, const uint8_t *data, uint16_t len, u
         rb->end = ringbuffer_pos_plus(rb->end, count, size);
     }
     return count;
+}
+
+uint16_t ringbuffer_write(RingBuffer_t *rb, uint8_t *data, uint16_t len, uint16_t size)
+{
+    return ringbuffer_write_const(rb, data, len, size);
 }
 
 uint16_t ringbuffer_read(RingBuffer_t *rb, uint8_t *data, uint16_t len, uint16_t size)

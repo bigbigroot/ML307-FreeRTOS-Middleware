@@ -162,6 +162,10 @@ void test_publish(void)
     cellular_process();
     cellular_rx_error(AT_UART_ERROR);
     cellular_process();
+    unsigned sent_before_restart = fake.length;
+    cellular_process();
+    assert(!fake.power && fake.length == sent_before_restart);
+    assert(fake.events[fake.count - 1].type == CELLULAR_EVT_MODEM_RESET);
     failure(48, CELLULAR_ERR_UART, CELL_ACCEPTED, AT_UART_ERROR);
 }
 
